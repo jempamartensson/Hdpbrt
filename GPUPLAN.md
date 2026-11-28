@@ -21,34 +21,14 @@ phase until they pass. Record progress in the **Progress log** at the end.
 | Process model | Unchanged. The delegate still runs pbrt as a child process; GPU mode is a different binary/flag (`pbrt-hip --gpu`). |
 | Reference implementation | AMD's pbrt-v4 HIP/HIPRT port, `github.com/GPUOpen-Effects/pbrt-v4`. Use branch **`hiprt-3.2`** (found 2026-11-28; HIPRT 3.2, recent ROCm), not the older `hip` branch (HIPRT 2.2, ROCm 5.7, gfx1100). Use it as a guide and port its changes onto our `hdpbrt` branch. **Don't rebase onto it**: its upstream base `5acc5e4` (Dec 2023) is three years older than ours (`20e41fd`, Nov 2026). |
 
-## 1b. Test hardware: PCIe expansion box (decided 2026-11-27)
+## 1b. Test hardware: borrowed cards → HWPLAN.md
 
-Jens will connect a PCIe expansion box (eGPU over OCuLink or USB4) and borrow one discrete GPU per
-vendor, swapping them for each phase: **AMD Radeon** (HIP), **Intel Arc** (SYCL) and **NVIDIA**
-(CUDA/OptiX). The Strix Halo iGPU stays in the machine, so AMD work gets an APU and a discrete
-card.
-
-What this means for the work:
-- **Swap cards with the power off.** Hot-plugging an eGPU is unreliable on Linux. After a swap,
-  check the driver before running tests: `rocminfo` for AMD, `nvidia-smi` for NVIDIA, `sycl-ls`
-  for Intel.
-- **Several devices at once:** with the Radeon in the box, HIP sees two devices (iGPU and dGPU).
-  pbrt already has `--gpu-device <index>`. The H1 backend layer must honour it on every backend,
-  and the delegate needs a `pbrt:gpuDevice` setting (H4). Print the device name and architecture
-  at startup, so test logs show which GPU ran.
-- **Build for every target:** `AMDGPU_TARGETS` must include both the iGPU (`gfx1151`) and the
-  borrowed card's architecture (for example `gfx1100`/`gfx1101` for RDNA3, `gfx1200`/`gfx1201` for
-  RDNA4).
-- **Managed memory on a discrete card:** it still works (pages move over the link), so
-  correctness tests are valid. The link is slow (about PCIe 4.0 x4), though, so **don't treat
-  dGPU timings as performance results**. Use the APU for performance work. If the dGPU turns out
-  far slower than expected, that's evidence for flattening the scene early (L2); record it in the
-  progress log.
-- **Borrowed cards are only available for a while:** finish the correctness run (section 4) for a
-  backend while its card is installed, and keep its reference images and results in
-  `tests/gpu/out/<vendor>/`. That way a later regression can be compared without the card.
-- **NVIDIA:** while the NVIDIA card is in, unfreeze CUDA/OptiX (L1). Same rule: build it, run
-  section 4, record the results.
+Jens plans to borrow one discrete GPU per vendor (AMD Radeon, Intel Arc, NVIDIA) for a PCIe
+expansion box, but has none yet (2026-11-28). Everything that needs those cards is in
+**`HWPLAN.md`**, per card, to go through when one is installed. This plan covers what runs on
+the Strix Halo iGPU (gfx1151) alone. Code written here must still allow several devices: the
+H1 backend layer honours `--gpu-device <index>` on every backend, and pbrt prints the device
+name and architecture at startup.
 
 ## 2. Current state (updated 2026-11-28)
 
@@ -379,9 +359,9 @@ H3.8 **Build cost:** time the BVH build on scene load, and use HIPRT's fast or b
      `pbrt:bvhQuality` = `fast|quality`.
 
 **Done when:** every scene passes section 4 for CPU wavefront against `pbrt-hip --gpu`,
-**including motion blur, instancing, curves, SSS and media**, on **both the gfx1151 iGPU and the
-borrowed discrete Radeon** (section 1b). This is the milestone Jens set:
-HIP matches CPU wavefront.
+**including motion blur, instancing, curves, SSS and media**, on the gfx1151 iGPU. This is the
+milestone Jens set: HIP matches CPU wavefront. The same run on a discrete Radeon is in
+`HWPLAN.md` (A.3).
 
 ---
 
@@ -393,7 +373,8 @@ H4.1 Add a `pbrt:device` setting (`cpu|gpu`, default `cpu`):
      - add it to Houdini's `HdPbrtRendererPlugin_Viewport.ds` and the render settings `.ds`,
        and to the Blender add-on panel.
 H4.1b Add a `pbrt:gpuDevice` setting (integer, default -1 = automatic, which prefers a discrete
-     GPU), passed as `--gpu-device`. Show the device name in the delegate's render stats.
+     GPU), passed as `--gpu-device`. Show the device name in the delegate's render stats. With
+     only the iGPU, test -1 and 0; testing with a second device is `HWPLAN.md` A.2.
 H4.2 GPU mode always uses the wavefront integrator. Hide or ignore `pbrt:integrator`, and
      `pbrt:threads` only affects scene loading.
 H4.3 **Startup cost:** the delegate restarts pbrt on each change (debounced). Measure time to
@@ -434,8 +415,8 @@ pass the live-viewport test.
 
 ## Phase S: SYCL + Embree GPU (Intel), outline
 
-Start only after H3 is done. Needs **Intel Arc hardware** (an Arc B-series card) or a cloud Intel
-GPU. **This is an open question for Jens**, see section 5.
+Start only after H3 is done. S1-S3 don't need Intel hardware and are done here. S4-S5 need an
+Intel Arc card: they're in `HWPLAN.md` (B).
 
 - S1. Add oneAPI DPC++ (icpx) and Embree 4 with SYCL support (Embree's GPU ray tracing runs on
   Intel Xe-HPG/Xe2).
@@ -446,18 +427,17 @@ GPU. **This is an open question for Jens**, see section 5.
   - sub-group size from the device, not 32.
 - S3. Textures: SYCL has no texture objects. Switch the GPU image textures to software filtering
   (pbrt's `MIPMap` on device buffers). Do this in the shared code, so HIP could use it too.
-- S4. `EmbreeGPUAggregate : WavefrontAggregate`, mirroring H3: user geometry for curves, patches
-  and quadrics; filters for alpha, linking and emitters; instance motion. Check Embree's GPU
-  motion support before starting.
-- S5. Same acceptance as HIP: section 4 against CPU wavefront, then delegate integration
-  (`pbrt-sycl`, `pbrt:device` gets `gpu-intel`, or picks the binary by vendor).
+- S2/S3 checks without the card: the SYCL backend builds; where oneAPI offers a SYCL CPU device,
+  run the backend's own tests on it. Software filtering (S3) is shared code: HIP must keep
+  passing section 4 with it.
+- S4, S5 (Embree GPU aggregate, acceptance): `HWPLAN.md` B.
 
 ## Later (not scheduled)
 
-- L1. Unfreeze CUDA/OptiX: build and test on a rented NVIDIA GPU before releases, and add OptiX
-  motion blur to match H3.6.
+- L1. Unfreeze CUDA/OptiX: needs an NVIDIA card, so it's `HWPLAN.md` C.
 - L2. Flatten the scene to index-based arrays with explicit upload, for discrete GPUs (PCIe) and
-  any future Metal backend.
+  any future Metal backend. Done and tested on the iGPU with managed memory off; discrete-GPU
+  timings are `HWPLAN.md` A.5/C.6.
 - L3. Denoising with OpenImageDenoise (works on every vendor) instead of the OptiX denoiser.
 - L4. Persistent pbrt process for faster GPU restarts (depends on H4.3).
 - L6. **Realistic lens camera.** Details below. Mostly CPU work in `cameras.cpp`. Keep it
@@ -684,7 +664,8 @@ after exposure is a per-image transform and belongs in post.
 
 ## 5. Open questions (ask Jens when the phase is reached)
 
-1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box (section 1b).
+1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box
+   (`HWPLAN.md`; no cards yet as of 2026-11-28).
 2. **H4:** should GPU become the default `pbrt:device` once H4 passes?
 3. **H3.6:** are deformation-blurred meshes common enough in production to optimize now (one BVH
    per time segment), or is the custom-primitive version enough?
@@ -715,4 +696,5 @@ after exposure is a per-image transform and belongs in post.
 | 2026-11-27 | Plan | Updated | Added L6, realistic lens camera (prescription converter, dispersion, aspherics, internal focus, delegate settings). |
 | 2026-11-27 | Plan | Updated | Added L7, film simulation (layer-exposure sensor, spectral-EXR workflow, negative/print/reversal post tool, OCIO viewport LUTs). |
 | 2026-11-28 | Plan | Updated | pbrt patches 43-48 (surface primvars, coat textures, emission textures, instanced/moving emitters, per-instance primvars) added to section 2, the section 4 scenes, Phase W (W10-W13), the H1 audit and H3.7b. Next free patch number: 49. |
+| 2026-11-28 | Plan | Updated | No borrowed cards yet: card-dependent work (section 1b, H3 dGPU run, H4 device tests, S4-S5, L1, L2 dGPU timings) moved to HWPLAN.md. |
 | 2026-11-28 | Phase 0 | Done | Kernel 7.0.0; ROCm in /opt/rocm (core-10.1), HIP 7.16; rocminfo shows gfx1151; hipcc builds and runs a gfx1151 kernel; user in render/video. HIPRT 3.2.0 built, unit tests 24/25 + 15/15 (only CudaEnabled fails). AMD reference: branch hiprt-3.2 (newer than the planned `hip`), diff in docs/amd-hip-port.diff. |
