@@ -1,0 +1,718 @@
+# GPUPLAN.md: GPU rendering for hdPbrt
+
+Plan for adding GPU rendering to hdPbrt's pbrt-v4 fork. HIP (AMD) comes first, then SYCL
+(Intel). Written 2026-11-27. Read `CLAUDE.md` first: its build rules, patch workflow and test
+setup apply to everything here.
+
+Work through the phases in order. Each phase ends with acceptance criteria. Don't start the next
+phase until they pass. Record progress in the **Progress log** at the end.
+
+---
+
+## 1. Decisions (settled, don't revisit without asking Jens)
+
+| Topic | Decision |
+|---|---|
+| Architecture | Follow Cycles: one C++ kernel source compiled by each vendor toolchain, with vendor ray tracing behind pbrt's `WavefrontAggregate` interface. No Vulkan/Slang rewrite. |
+| Order | **HIP + HIPRT first** (this machine), **SYCL + Embree GPU second**. Metal is out of scope. |
+| CUDA/OptiX | **Frozen.** There's no NVIDIA hardware here. Leave the code in place but don't build or test it. It may stop compiling; fix it when NVIDIA hardware or a rented GPU is available. |
+| Memory model | **Keep pbrt's managed-memory, pointer-based scene.** Strix Halo is an APU (CPU and GPU share one memory pool), so managed memory costs nothing here. Flattening the scene into index-based arrays for discrete GPUs is **deferred** (phase L2). |
+| Acceptance for HIP | **Match the CPU wavefront integrator** on every feature it supports, including all hdPbrt patches, within the tolerance in section 4. A viewport-only subset is not enough. |
+| Process model | Unchanged. The delegate still runs pbrt as a child process; GPU mode is a different binary/flag (`pbrt-hip --gpu`). |
+| Reference implementation | AMD's pbrt-v4 HIP/HIPRT port, `github.com/GPUOpen-Effects/pbrt-v4`. Use branch **`hiprt-3.2`** (found 2026-11-28; HIPRT 3.2, recent ROCm), not the older `hip` branch (HIPRT 2.2, ROCm 5.7, gfx1100). Use it as a guide and port its changes onto our `hdpbrt` branch. **Don't rebase onto it**: its upstream base `5acc5e4` (Dec 2023) is three years older than ours (`20e41fd`, Nov 2026). |
+
+## 1b. Test hardware: PCIe expansion box (decided 2026-11-27)
+
+Jens will connect a PCIe expansion box (eGPU over OCuLink or USB4) and borrow one discrete GPU per
+vendor, swapping them for each phase: **AMD Radeon** (HIP), **Intel Arc** (SYCL) and **NVIDIA**
+(CUDA/OptiX). The Strix Halo iGPU stays in the machine, so AMD work gets an APU and a discrete
+card.
+
+What this means for the work:
+- **Swap cards with the power off.** Hot-plugging an eGPU is unreliable on Linux. After a swap,
+  check the driver before running tests: `rocminfo` for AMD, `nvidia-smi` for NVIDIA, `sycl-ls`
+  for Intel.
+- **Several devices at once:** with the Radeon in the box, HIP sees two devices (iGPU and dGPU).
+  pbrt already has `--gpu-device <index>`. The H1 backend layer must honour it on every backend,
+  and the delegate needs a `pbrt:gpuDevice` setting (H4). Print the device name and architecture
+  at startup, so test logs show which GPU ran.
+- **Build for every target:** `AMDGPU_TARGETS` must include both the iGPU (`gfx1151`) and the
+  borrowed card's architecture (for example `gfx1100`/`gfx1101` for RDNA3, `gfx1200`/`gfx1201` for
+  RDNA4).
+- **Managed memory on a discrete card:** it still works (pages move over the link), so
+  correctness tests are valid. The link is slow (about PCIe 4.0 x4), though, so **don't treat
+  dGPU timings as performance results**. Use the APU for performance work. If the dGPU turns out
+  far slower than expected, that's evidence for flattening the scene early (L2); record it in the
+  progress log.
+- **Borrowed cards are only available for a while:** finish the correctness run (section 4) for a
+  backend while its card is installed, and keep its reference images and results in
+  `tests/gpu/out/<vendor>/`. That way a later regression can be compared without the card.
+- **NVIDIA:** while the NVIDIA card is in, unfreeze CUDA/OptiX (L1). Same rule: build it, run
+  section 4, record the results.
+
+## 2. Current state (updated 2026-11-28)
+
+- Machine: Strix Halo, **gfx1151** (RDNA 3.5, hardware ray accelerators), 128 GB shared memory.
+- pbrt is built **CPU only**. pbrt-v4's GPU path is CUDA + OptiX only.
+- ROCm is installed (`/opt/rocm`, core-10.1; HIP 7.16), the kernel is 7.0.0, and `rocminfo`
+  shows the gfx1151 (Radeon 8060S). `hipcc --offload-arch=gfx1151` builds and runs a test
+  kernel. HIPRT isn't installed.
+- `src/pbrt-v4` is upstream `20e41fd` plus 48 hdPbrt commits (branch `hdpbrt`, mirrored in
+  `hdPbrt/patches/`). New GPU work continues that numbering (patch 49 onward).
+- **None of the hdPbrt patches touch `wavefront/`.** `pbrt --wavefront` (and therefore `--gpu`)
+  currently ignores:
+  - first-hit AOVs (patches 2, 3, 4) and the extra display channels (Z, primId, instanceId, A);
+  - light/shadow linking (9, 31);
+  - emitting-interface termination (14) and the infinite-light pdf fix (32);
+  - pyro emission as a coefficient (35);
+  - surface primvars (43 mesh, 44 shapes, 48 instances): the hit's `HdPbrtPrimvarHit` isn't
+    carried through the work items, so `hdpbrtprimvar` textures return their defaults;
+  - emission textures (46): `HitAreaLightWorkItem` calls `L(p, n, uv, w)` without the hit's
+    primvars, and light samples lose them too;
+  - instanced and moving emitters (47): the hit-aware MIS pdf (`HdPbrtAreaPDF`) and
+    `LightSampleContext::time` exist only in volpath/path. Wavefront builds its light contexts
+    without a time, and calls `areaLight.PDF_Li(ctx, wi)`, which returns 0 for mesh-mode lights.
+  Phase W fixes all of this, on the CPU, before any GPU work.
+- Upstream OptiX has **no motion blur** (`motionOptions.numKeys = 1`; animated shapes and
+  animated instances are ignored with a warning). Our motion patches (5, 6, 42) are therefore new
+  GPU work in phase H3.
+- CUDA-specific code to replace, outside `gpu/`:
+  - `wavefront/workqueue.h`: `cuda::atomic` (libcu++)
+  - `wavefront/integrator.cpp`: `cudaMemAdvise`, `cudaMalloc` for the display buffer, streams
+  - `util/parallel.h`: `atomicAdd`/`atomicCAS`
+  - `textures.cpp`/`textures.h`: `cudaTextureObject_t` (GPU image textures)
+  - `shapes.cpp`: `cudaMemcpyToSymbol` for the global mesh tables
+  - `util/float.h`: `cuda_fp16.h`
+  - `pbrt.h`, `options.h`, `shapes.h`: `__CUDACC__`/`__CUDA_ARCH__` checks
+  - `gpu/memory.cpp`, `gpu/util.*`: `cudaMallocManaged`, the `Kernel<F>` launch with extended lambdas, events
+- **hdPbrt code that can't run on a GPU as written:**
+  - The albedo tables in `bxdfs.cpp` (`hdpbrtAlbedo`, `hdpbrtAlbedoIn`, `hdpbrtRTAlbedo`,
+    `hdpbrtSheenAlbedo`) are plain host globals filled by `HdPbrtInitDielectricAlbedo()`. Device
+    code can't read them.
+  - Patch 47's `HdPbrtMeshEmitter` and `HdPbrtLightXform` (`lights.h`) hold `std::vector`s,
+    which live in host memory. Instanced emitters read them in `SampleLi`, `L` and the MIS pdf.
+    They must become `pstd::vector` with the scene allocator.
+  - Patch 43's primvar-name registry (`HdPbrtPrimvarId`, a `std::unordered_map`) is load-time
+    only and can stay on the host. The per-mesh, per-shape and per-instance primvar arrays are
+    allocated with the scene allocator already.
+  - Any other host global or `std::` container read inside `PBRT_CPU_GPU` code. Audit this in H1.
+
+## 3. Rules for this work
+
+- All pbrt changes are commits on `src/pbrt-v4` branch `hdpbrt`. After each one, regenerate
+  `patches/` (`git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`) and add a
+  numbered entry to the patch list in `CLAUDE.md`.
+- The CPU build must keep working and keep producing identical images after every commit. GPU
+  code goes behind `#if` blocks or in GPU-only files.
+- Build rules from `CLAUDE.md` still apply: `-j8` at most, inside
+  `systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0`. Compiling the whole of pbrt
+  with `hipcc` uses a lot of memory per process, so drop to `-j4` if the cap is hit. **No sudo.**
+- Separate build directories: `build/pbrt` (CPU, unchanged) and `build/pbrt-hip`. The binary is
+  `pbrt-hip`; install it next to `pbrt`.
+- Never replace the installed `pbrt` while Houdini runs: copy to a temp name, then `mv`.
+- Write every new GPU source file so it builds for any backend. Use the backend macros from H1,
+  never raw `hip*` or `cuda*` calls outside `gpu/backend_*.{h,cpp}`. That's what makes the SYCL
+  phase practical.
+
+## 4. Testing and tolerance (used by every phase)
+
+Build `tests/gpu/compare_backends.py` in phase W and reuse it in every later phase.
+
+1. **Scenes:** every scene in `tests/` that exercises a patch, plus a minimal scene per feature:
+   triangles; bilinear patches; curves; spheres/disks/cylinders; instancing (nested);
+   `hdpbrtlayered` (all layers); dielectric patches 13, 17 and 30; Burley; area lights with
+   shaping and IES; distant light with `hdpbrtangle`; dome; light and shadow linking; SSS;
+   homogeneous and NanoVDB media, including pyro/fire; deformation and N-key transform motion;
+   displacement (texture, vector, graph); ACEScg; spectral bands and IR; primvar textures on
+   meshes, curves, points and instances (`tests/primvars/`); every varying material input and
+   emission texture (`make_inputs_scene.py`); instanced and moving emitters
+   (`tests/instanced_lights/`).
+2. **Renders:**
+   - `pbrt` (volpath, CPU)
+   - `pbrt --wavefront` (CPU)
+   - `pbrt-hip --gpu`
+
+   Use the same spp, sampler and resolution for all three, written as EXR/PFM, and include the
+   AOV channels where the scene requests them.
+3. **Noise floor:** render the reference twice, with `--seed 0` and `--seed 1`, and compute the
+   RMSE between the two. That's the noise floor for the scene.
+4. **Pass condition** (backend A against reference B), per channel:
+   - RMSE(A, B) ≤ 1.25 × noise floor
+   - The relative difference of the image mean is ≤ 0.5%.
+
+   ID AOVs (primId, instanceId) must match exactly at pixels where both images have a hit. Depth
+   must match to 1e-4 relative.
+5. Output: a pass/fail table, plus difference images for any failure, in `tests/gpu/out/`.
+
+Reference chain: **volpath → CPU wavefront** (phase W), then **CPU wavefront → HIP**
+(phases H2 and H3).
+
+---
+
+## Phase 0: Prerequisites (Jens, needs sudo)
+
+1. Kernel ≥ 6.18.4 and linux-firmware ≥ 20260108 (needed for gfx1151 support in ROCm).
+2. ROCm ≥ 7.2, which supports gfx1151 natively. Don't use `HSA_OVERRIDE_GFX_VERSION`.
+   Check it with:
+   ```bash
+   /opt/rocm/bin/rocminfo | grep -m1 gfx1151
+   /opt/rocm/bin/hipconfig --version
+   echo '__global__ void k(){}' > /tmp/k.hip && /opt/rocm/bin/hipcc --offload-arch=gfx1151 -c /tmp/k.hip -o /tmp/k.o
+   ```
+3. Add your user to the `render` and `video` groups if `rocminfo` needs root.
+4. Claude, no sudo needed: clone and build HIPRT from source
+   (`github.com/GPUOpen-LibrariesAndSDKs/HIPRT`, latest 3.x tag) into `~/dev/pbrt_hydra/src/hiprt`,
+   against the installed ROCm. Confirm its tests run on gfx1151. HIPRT 3.2 lists newer APU
+   targets, so check that the release notes include gfx1151 before choosing a tag.
+5. Claude: clone `GPUOpen-Effects/pbrt-v4` (branch `hip`) into `~/dev/pbrt_hydra/src/pbrt-v4-amd`
+   as a read-only reference. Make `git diff` of its HIP changes against its upstream base
+   available for reading, saved as `docs/amd-hip-port.diff`.
+
+**Done when:** `hipcc` builds for gfx1151, the HIPRT unit tests pass, and the AMD reference is
+cloned.
+
+**Status 2026-11-28: done.**
+- Steps 1-3: see section 2.
+- Step 4: HIPRT `3.2.0.ceba893` (its bitcode target list includes gfx1151) in `src/hiprt`, built
+  with CMake/Ninja into `build/hiprt` (`-DBITCODE=OFF`, runtime-compiled kernels; library
+  `src/hiprt/dist/bin/Release/libhiprt0300264.so`). Unit tests on the Radeon 8060S: `hiprt*`
+  24/25 pass (`CudaEnabled` fails: no NVIDIA GPU, expected), `Obj*` 15/15 pass. Run them from
+  `src/hiprt/scripts` as in `scripts/unittest.sh`.
+- Step 5: AMD's `hiprt-3.2` branch (`d8dde6e`) cloned into `src/pbrt-v4-amd`; its 15 commits
+  against upstream `5acc5e4` are in `docs/amd-hip-port.diff` (untracked, ~10k lines). Its
+  commits include workarounds for a ROCm 10.2 miscompile (`DiffuseTransmissionBxDF::f`) and an
+  AMDGPU long-branch hang; check both when HIP results differ or hang. AMD pins HIPRT to commit
+  `e3e2581` for a batch scene build fix: compare with the 3.2.0 tag before H3.
+
+---
+
+## Phase W: Wavefront parity on the CPU (no GPU needed)
+
+The GPU runs the wavefront integrator, so wavefront must first match volpath with every hdPbrt
+patch. Everything here is plain C++ and runs on the CPU (`pbrt --wavefront`). Keep all new code
+`PBRT_CPU_GPU`-clean so H1 compiles it unchanged.
+
+W1. **Test harness:** write `tests/gpu/compare_backends.py` as described in section 4. Run volpath
+    against wavefront on all scenes and record the failures. That list is this phase's backlog.
+
+W2. **First-hit AOVs (patches 2, 3, 4):** carry `hdpbrtPrimId`, `hdpbrtInstanceId`, camera-space
+    depth and coverage through the wavefront work items (`workitems.soa`) to the `VisibleSurface`
+    built for `film.AddSample` in `wavefront/film.cpp`.
+
+W3. **Display channels:** the wavefront display path (`wavefront/integrator.cpp`, around the
+    `displayRGB` buffer) streams RGB only. Stream Z, primId, instanceId and A the way the CPU
+    integrator does (patches 2, 3, 4, 11).
+
+W4. **Light and shadow linking (patches 9, 31):**
+    - Add masks to light sampling in `surfscatter.cpp`/`media.cpp`, and to BSDF-sampled emission
+      (the previous vertex's mask carried in the ray work item).
+    - Shadow rays must pass through surfaces outside the link set. This needs to go into the
+      aggregate's shadow-ray test (`CPUAggregate::IntersectShadow*`), the same way phase H3 will
+      do it in HIPRT.
+    - Patch 9 uses `DispatchCPU` with a named lambda over the 9 light types. Device code can't
+      call that, so replace it with `Dispatch`.
+
+W5. **Emitting `interface` shapes end paths (patch 14)**, and each infinite light uses its own pdf
+    (patch 32). Port both into the wavefront escape and hit handling.
+
+W6. **Pyro fire emission (patch 35):** when `MediumProperties::LeIsCoefficient` is set, add Le
+    directly instead of sigma_a × Le in `wavefront/media.cpp`.
+
+W7. **Spectral and IR (patches 37, 38):** check that `FilmBase::SampleWavelengths` (band
+    sampling) is what the wavefront camera-ray kernel calls. Fix it if not.
+
+W8. **Motion and displacement (patches 5, 6, 39–42):** these live in shapes and primitives, so
+    `CPUAggregate` should already handle them. Verify with the motion and displacement scenes.
+
+W9. **Delegate:** add a hidden setting `pbrt:integratorMode` = `volpath|wavefront`, passing
+    `--wavefront`, so the delegate can be tested in wavefront mode before any GPU exists.
+
+W10. **Surface primvars (patches 43, 44, 48):** add the hit's `HdPbrtPrimvarHit` to the
+    work items that build material and texture contexts (`MaterialEvalWorkItem` and the
+    surface-interaction fields in `workitems.soa`), and set `ctx.hdpbrtPrimvars` wherever
+    `GetMaterialEvalContext`/`TextureEvalContext` are built. The struct is pointers, indices
+    and barycentrics; it is POD, so SOA layout is fine. Check that `CPUAggregate` (and later
+    HIPRT) fills it the way the CPU primitives do: per-vertex from triangles, per-shape from
+    `GeometricPrimitive`, per-instance from the instance primitives.
+
+W11. **Emission textures (patch 46):** pass the primvar hit into `HitAreaLightWorkItem` and call
+    `L(p, n, uv, w, lambda, &pv)`. Light samples in `surfscatter.cpp`/`media.cpp`/
+    `subsurface.cpp` already go through `SampleLi`, which fills `ShapeSample::hdpbrtPrimvars`.
+
+W12. **Instanced and moving emitters (patch 47):**
+    - Construct every `LightSampleContext` in the wavefront code with the ray time
+      (`surfscatter.cpp`, `media.cpp`, `subsurface.cpp`, `prevIntrCtx`).
+    - Carry `hdpbrtEmitterTri` in `HitAreaLightWorkItem`, and replace `areaLight.PDF_Li` in
+      `integrator.cpp` (the area-light and escaped-ray MIS) with a hit-based variant of
+      `HdPbrtAreaPDF` that takes the hit point, normal, time and triangle instead of a
+      `SurfaceInteraction`.
+
+W13. **Coat textures (patch 45)** live entirely in the material, so they should already work;
+    confirm with `make_inputs_scene.py` in wavefront mode.
+
+**Done when:** every test scene passes volpath against CPU wavefront (section 4), and the
+live-viewport test in Houdini works in wavefront mode with depth, selection and alpha.
+
+---
+
+## Phase H1: pbrt compiles and runs kernels with HIP
+
+Goal: `pbrt-hip --gpu` builds for gfx1151 and launches wavefront kernels. Ray tracing comes in H2
+and H3; until then, stub the aggregate.
+
+H1.1 **Backend macros** (`pbrt.h`, new `gpu/backend.h`):
+   - `PBRT_GPU_CUDA` / `PBRT_GPU_HIP` (later `PBRT_GPU_SYCL`), chosen by CMake.
+   - `PBRT_IS_GPU_CODE` set from `__CUDA_ARCH__` **or** `__HIP_DEVICE_COMPILE__`.
+   - `PBRT_CPU_GPU` stays `__host__ __device__`; HIP accepts the same keywords.
+   - Replace every `__CUDACC__`/`__CUDA_ARCH__` check outside `gpu/` with these macros.
+
+H1.2 **Thin runtime layer** (`gpu/backend_hip.cpp`, keeping the CUDA version as
+   `gpu/backend_cuda.cpp`): allocation (managed, device, pinned), copy, memset, synchronize,
+   streams, events, timing, device query, and an error-check macro (`GPU_CHECK`) replacing
+   `CUDA_CHECK`. `gpu/memory.cpp` and `gpu/util.cpp` call only this layer.
+   - Managed memory: `hipMallocManaged`.
+   - Drop the `cudaMemAdvise` calls on HIP. They do nothing useful on an APU.
+
+H1.3 **Kernel launch:** port `GPUParallelFor`/`Kernel<F>` to HIP. HIP supports `__device__`
+   lambdas without `--extended-lambda`. Replace `cudaOccupancyMaxPotentialBlockSize` with
+   `hipOccupancyMaxPotentialBlockSize`. **Never assume 32 threads per wave.** Use `warpSize`,
+   and build with gfx1151's default wave32.
+
+H1.4 **Atomics:**
+   - `wavefront/workqueue.h`: swap `cuda::atomic<int, thread_scope_device>` for a HIP device
+     atomic (`__hip_atomic_fetch_add` with agent scope, or plain `atomicAdd`).
+   - `util/parallel.h` `AtomicFloat`/`AtomicDouble`: HIP has `atomicAdd(float*)` and
+     `atomicCAS(unsigned long long*)`.
+
+H1.5 **Half floats:** `util/float.h`, swap `cuda_fp16.h` for `hip/hip_fp16.h`.
+
+H1.6 **Global tables in device memory:**
+   - `shapes.cpp` `allTriangleMeshesGPU`/`allBilinearMeshesGPU`: `hipMemcpyToSymbol`.
+   - **hdPbrt albedo tables** (`bxdfs.cpp`): allocate them with the scene allocator (managed
+     memory), keep a device-visible pointer in a `__device__` global, and set it after
+     `HdPbrtInitDielectricAlbedo()`. The CPU path keeps the static arrays.
+   - Audit every hdPbrt patch for other host globals reached from `PBRT_CPU_GPU` code. Start
+     with `HdPbrtShaping` (IES image), `HdPbrtPyro` (blackbody table) and the band-sensor data.
+     The compiler won't catch all of them, so grep for globals.
+
+H1.7 **Textures:** start with `hipTextureObject_t`, porting `GPUSpectrumImageTexture`/
+   `GPUFloatImageTexture` from the AMD reference. Check that the hdPbrt texture options survive
+   on the GPU path: `"string colorspace"` (patch 36), the IR mix texture (patch 38) and
+   `EvaluateRGB` for vector displacement (patch 40, which runs on the CPU at load anyway).
+   *Known later swap:* SYCL has no equivalent of texture objects, so plan for software filtering
+   in the SYCL phase.
+
+H1.8 **CMake:**
+   - `-DPBRT_GPU_BACKEND=HIP` turns on the HIP language, compiles all of `pbrt_lib` as HIP with
+     `--offload-arch=gfx1151`, and adds `-DPBRT_BUILD_GPU_RENDERER -DPBRT_GPU_HIP`.
+   - Exclude `gpu/optix/*` and `gpu/cudagl.h` (the interactive GL window isn't needed, since
+     hdPbrt uses the display server).
+   - `AMDGPU_TARGETS` defaults to `gfx1151`.
+   - Output: `pbrt-hip`.
+
+H1.9 **Stub aggregate:** `--gpu` with no HIP aggregate yet should exit with a clear message, or use
+   the H2 hybrid if it's ready.
+
+**Done when:** `pbrt-hip` builds with no warnings in the files we touched; a test kernel
+(`GPUParallelFor` filling a buffer) runs on gfx1151; the CPU `pbrt` build is unchanged and passes
+section 4 against its old output.
+
+---
+
+## Phase H2: Hybrid bring-up (HIP shading, CPU ray tracing)
+
+Run every wavefront kernel (camera rays, shading, lights, media, film) on the GPU, but answer
+intersection queries with the existing `CPUAggregate`. On an APU the ray queues are in shared
+managed memory, so the CPU can read them directly. This checks all shading code on the GPU
+before HIPRT is involved.
+
+H2.1 Add a `--gpu-hybrid` option (development only): `useGPU` kernels plus `CPUAggregate`. Put
+     `GPUWait()` (device synchronize) before and after each aggregate call, so the CPU sees
+     completed queues and the GPU sees the results.
+H2.2 Run section 4 with CPU wavefront as the reference. Failures here are shading or kernel bugs.
+     Fix them before H3.
+H2.3 Record kernel timings (`ReportKernelStats`) as a baseline for later performance work.
+
+**Done when:** every scene passes CPU wavefront against `pbrt-hip --gpu-hybrid`.
+
+---
+
+## Phase H3: HIPRT aggregate (GPU ray tracing)
+
+Implement `HIPRTAggregate : WavefrontAggregate` in `gpu/hiprt/`, following
+`gpu/optix/aggregate.cpp` for structure and the AMD reference for HIPRT usage. Use HIPRT's
+bitcode/precompiled traversal for gfx1151, and set a cache directory for its runtime-compiled
+kernels (`HDPBRT_HIPRT_CACHE`, default `~/.cache/hdpbrt/hiprt`).
+
+H3.1 **Triangles:** one geometry per mesh, hardware intersection. Fill
+     `IntersectClosest`/`IntersectShadow` and the surface-interaction hit data the way the OptiX
+     path does.
+H3.2 **Custom primitives through HIPRT function tables:** bilinear patches, curves, spheres,
+     cylinders, disks. Reuse pbrt's own shape `Intersect` code in the custom functions, so it
+     stays identical to the CPU.
+H3.3 **Instancing:** `ObjectInstance`, including nested point instancers (HIPRT supports
+     multi-level instancing). Instance ids feed patch 3's `hdpbrtinstanceid`.
+H3.4 **Filters (any-hit):**
+     - alpha cut-outs;
+     - light and shadow linking for shadow rays (patches 9, 31: skip surfaces outside the link
+       set), using the same rule as W4;
+     - `interface` emitters (patch 10/14 rules).
+H3.5 **Transmittance and SSS:** `IntersectShadowTr` (shadow rays through media) and
+     `IntersectOneRandom` (SSS probe rays, reservoir sampling over hits through a filter).
+H3.6 **Motion blur, which upstream OptiX never had:**
+     - **Transform motion** (patch 6, N keys with arbitrary times): use HIPRT instance frames
+       with explicit key times. HIPRT interpolates the components itself.
+     - **Deformation motion** (patches 5, 42, poses `p1`/`n1` and N-pose meshes): HIPRT
+       triangles can't deform. Build these meshes as **custom primitives** with bounds covering
+       all poses, and intersect by interpolating the triangle at ray time, the same math as
+       `TriangleMesh` on the CPU. Optimize later (one BVH per time segment) only if profiling
+       shows it's needed.
+H3.7 **Media boundaries:** carry the `MediumInterface` on hits as the OptiX path does.
+H3.7b **hdPbrt hit data that the CPU primitives add (patches 44, 47, 48):** the HIPRT hit
+     programs must reproduce `GeometricPrimitive` and the instance primitives:
+     - per-shape primvars on non-mesh shapes;
+     - for instances: the instance's primvars, and swapping a prototype emitter's light for the
+       instance's own mesh light (`HdPbrtInstanceEmitter`), with `hdpbrtEmitterTri`.
+     Store the per-instance light array and primvar pointer in the HIPRT instance user data.
+H3.8 **Build cost:** time the BVH build on scene load, and use HIPRT's fast or balanced builder
+     for viewport renders and its high-quality builder for final frames. Add a setting
+     `pbrt:bvhQuality` = `fast|quality`.
+
+**Done when:** every scene passes section 4 for CPU wavefront against `pbrt-hip --gpu`,
+**including motion blur, instancing, curves, SSS and media**, on **both the gfx1151 iGPU and the
+borrowed discrete Radeon** (section 1b). This is the milestone Jens set:
+HIP matches CPU wavefront.
+
+---
+
+## Phase H4: Delegate integration
+
+H4.1 Add a `pbrt:device` setting (`cpu|gpu`, default `cpu`):
+     - `gpu` runs `pbrt-hip --gpu`;
+     - if the binary is missing or there's no GPU, fall back to CPU with one warning;
+     - add it to Houdini's `HdPbrtRendererPlugin_Viewport.ds` and the render settings `.ds`,
+       and to the Blender add-on panel.
+H4.1b Add a `pbrt:gpuDevice` setting (integer, default -1 = automatic, which prefers a discrete
+     GPU), passed as `--gpu-device`. Show the device name in the delegate's render stats.
+H4.2 GPU mode always uses the wavefront integrator. Hide or ignore `pbrt:integrator`, and
+     `pbrt:threads` only affects scene loading.
+H4.3 **Startup cost:** the delegate restarts pbrt on each change (debounced). Measure time to
+     first pixel on GPU (HIP init, HIPRT kernel load, BVH build). If it's much slower than the
+     CPU, record it in the progress log and propose a fix (for example a persistent pbrt process
+     that reloads the scene) as a separate item; don't build that fix here.
+H4.4 **Display stream:** check that the GPU display path streams all channels from W3. On GPU
+     the integrator copies to the display buffer with its own code, so the extra channels need
+     the same handling there.
+H4.5 Live-viewport test (CLAUDE.md) in GPU mode: depth, selection (`vp_pick.py`), alpha
+     without a dome, and stopping and restarting while editing.
+H4.6 Update `README.md`, `docs/BUILD_NOTES.md` and `scripts/build.sh` (HIP build steps and the
+     HIPRT dependency), plus the rez and Houdini packages (install `pbrt-hip`).
+
+**Done when:** Jens can switch the Houdini viewport and Blender between CPU and GPU, and both
+pass the live-viewport test.
+
+---
+
+## Phase H5: Performance (after correctness)
+
+- Profile with `rocprofv3`. Record per-kernel times compared to the H2 baseline.
+- Sort hits by material type within the shading queues, as Cycles does, if shading divergence
+  shows up.
+- Tune `maxQueueSize`/`scanlinesPerPass` for the APU. With shared memory, larger waves are cheap.
+- Check register pressure and occupancy of the biggest kernels (surface scattering with
+  `hdpbrtlayered`). Consider splitting the heaviest material into its own kernel.
+- Record CPU vs GPU render times for the test scenes in `docs/BUILD_NOTES.md`.
+
+## Phase H6: Automated tests on this machine
+
+- A script, `tests/gpu/run_all.sh`, that builds both binaries and runs section 4. Run it after
+  every pbrt patch that touches shared code.
+- Optional: a self-hosted GitHub Actions runner on this machine running the script nightly. If
+  so, note it in `CLAUDE.md`.
+
+---
+
+## Phase S: SYCL + Embree GPU (Intel), outline
+
+Start only after H3 is done. Needs **Intel Arc hardware** (an Arc B-series card) or a cloud Intel
+GPU. **This is an open question for Jens**, see section 5.
+
+- S1. Add oneAPI DPC++ (icpx) and Embree 4 with SYCL support (Embree's GPU ray tracing runs on
+  Intel Xe-HPG/Xe2).
+- S2. Add `PBRT_GPU_SYCL` to the backend layer from H1:
+  - USM shared allocations for managed memory;
+  - `GPUParallelFor` becomes `queue.parallel_for` with lambdas;
+  - atomics through `sycl::atomic_ref`;
+  - sub-group size from the device, not 32.
+- S3. Textures: SYCL has no texture objects. Switch the GPU image textures to software filtering
+  (pbrt's `MIPMap` on device buffers). Do this in the shared code, so HIP could use it too.
+- S4. `EmbreeGPUAggregate : WavefrontAggregate`, mirroring H3: user geometry for curves, patches
+  and quadrics; filters for alpha, linking and emitters; instance motion. Check Embree's GPU
+  motion support before starting.
+- S5. Same acceptance as HIP: section 4 against CPU wavefront, then delegate integration
+  (`pbrt-sycl`, `pbrt:device` gets `gpu-intel`, or picks the binary by vendor).
+
+## Later (not scheduled)
+
+- L1. Unfreeze CUDA/OptiX: build and test on a rented NVIDIA GPU before releases, and add OptiX
+  motion blur to match H3.6.
+- L2. Flatten the scene to index-based arrays with explicit upload, for discrete GPUs (PCIe) and
+  any future Metal backend.
+- L3. Denoising with OpenImageDenoise (works on every vendor) instead of the OptiX denoiser.
+- L4. Persistent pbrt process for faster GPU restarts (depends on H4.3).
+- L6. **Realistic lens camera.** Details below. Mostly CPU work in `cameras.cpp`. Keep it
+  `PBRT_CPU_GPU`-clean so it runs on every GPU backend unchanged.
+- L7. **Film simulation.** Details below. The renderer part builds on patch 37's raw-sensor mode.
+  Everything after exposure is post-processing, so it doesn't depend on the GPU work.
+- L5. **Gaussian splats (3DGS).** Details below. A CPU version can start at any time; the GPU
+  version needs H3, because it uses the same custom-primitive and filter machinery.
+
+### L5. Gaussian splats
+
+**Input:** `UsdVolParticleField3DGaussianSplat` (new in OpenUSD 26.03; we build against 26.08).
+Per splat it has positions, scales, orientations (quaternions), opacities and spherical-harmonics
+radiance. Read the exact attribute names, the SH degree and its coefficient layout from the schema
+in our USD build; don't guess them. OpenUSD's example renderer `hdParticleField` and its
+`.ply` → USD converter (`py3dgsPlyToUsd.py`) are the references for the Hydra prim type and for
+test data.
+
+**What a splat is in a path tracer:** splats store *view-dependent radiance with lighting baked
+in*, not a material. Treat them as semi-transparent emitters:
+- A ray meeting a splat gets its response `α = opacity · G_max`, where `G_max` is the Gaussian's
+  peak along the ray (closed form for an ellipsoidal Gaussian).
+- **Stochastic transparency:** accept the hit with probability `α`. On accept, add
+  `throughput · SH(-ray dir)` and **end the path** (the splat is opaque radiance). Otherwise
+  continue through it. In expectation this equals 3DGS front-to-back alpha blending, so no sorting
+  or k-buffer is needed, and it works unchanged in HIPRT/Embree filter functions.
+- **Shadow rays:** transmittance is the product of `(1 - α)` over the splats crossed (or the
+  stochastic version). So splats occlude CG and cast shadows onto it.
+- **Secondary rays:** CG mirrors, glass and diffuse bounces that hit splats pick up the splat
+  radiance, so CG reflects and refracts the captured scene for free.
+- **Known limit:** splats don't receive CG lighting or shadows (their lighting is baked). Relightable
+  splat variants are out of scope.
+
+**pbrt side:**
+- A new shape, `hdpbrtgaussians`, with one BVH primitive per splat, bounded by its 3σ ellipsoid
+  (or the bounding-icosahedron proxy used by 3D Gaussian Ray Tracing, if the AABBs prove too loose).
+- Intersection returns the peak-response point, and an emission-only interaction whose radiance
+  comes from evaluating the SH. Don't let it pass through the BSDF code.
+- Ray differentials aren't needed.
+
+**Color:** SH radiance from 3DGS training is display-referred sRGB. Convert it to the working
+space (ACEScg, patch 36) and treat it as an illuminant spectrum. Add a delegate setting
+`pbrt:splatIntensity` (default 1) for exposure matching.
+
+**Delegate:** a new rprim for the particle-field prim type, with SH arrays uploaded as-is. Respect
+`casts shadows`/visibility primvars, so a splat environment can be used as background-only.
+
+**Performance:** captures run to millions of splats at about 60 floats each with degree-3 SH. On
+the APU that fits easily. Watch BVH build time on scene load, and cache it if the delegate
+restarts pbrt often (H4.3).
+
+**Tests:** a small trained `.ply` converted to USD; compare against `hdParticleField` for primary
+visibility (expect small differences, because 3DGS rasterizers use screen-space approximations);
+a CG sphere inside the capture (occlusion, shadows, reflections); CPU against HIP per section 4.
+
+### L6. Realistic lens camera
+
+pbrt's `realistic` camera reads a lens file (`"string lensfile"`): rows of
+`radius thickness ior aperture-diameter` in mm, ordered from the scene side to the film.
+Radius 0 with IOR 0 marks the aperture stop, and the last thickness is replaced by the
+lens-to-film distance computed from `focusdistance`. Starter lenses: the `lenses/` folder in the
+pbrt scenes repositories, and `data/lens` in ISET3d (its "omni" camera is the reference for
+aspherics).
+
+**L6.1 Prescription converter:** `tools/lens/prescription2pbrt.py`
+- Inputs:
+  - a CSV/TSV table pasted from a patent or book (radius, thickness, glass name or nd/vd,
+    semi-diameter or diameter);
+  - Zemax `.zmx` files (`CURV` = 1/radius, `DISZ` = thickness, `GLAS` = glass,
+    `DIAM` = semi-diameter, `CONI`/`PARM` = asphere terms).
+- Options: `--focal-length` (scale a normalized prescription to a target focal length; report the
+  computed paraxial focal length so it can be checked), `--stop <row>`, `--flip-signs`.
+- Glass lookup: a small JSON catalogue of nd, vd and Sellmeier B1–3/C1–3 for common glasses
+  (Schott, Ohara, Hoya), built from vendor AGF catalogues. Unknown glasses: fall back to nd/vd
+  from the table, and warn.
+- Output: a classic 4-column `.dat`, so it stays compatible with upstream, plus the extended
+  format from L6.2 when dispersion or asphere data exist.
+- Checks: paraxial focal length, f-number at full aperture, image circle against
+  `--film-diagonal`, and a rendered lens cross-section (matplotlib PNG) to catch sign errors by
+  eye.
+
+**L6.2 Dispersion (chromatic aberration).** Patch `RealisticCamera`:
+- Accept an extended lens-file format, recognised by a header line `# hdpbrt-lens 2`, so
+  4-column files still load. Per element, add either Abbe `vd` (Cauchy fit from nd/vd) or
+  Sellmeier coefficients.
+- Evaluate the IOR **per sampled wavelength** in `TraceLensesFromFilm`. Camera rays then depend
+  on wavelength: trace the hero wavelength and terminate the secondary wavelengths (pbrt's
+  standard `SampledWavelengths::TerminateSecondary`), so each path carries one wavelength
+  through the lens. Expect more colour noise at the same spp. That's the cost of real lateral
+  and longitudinal chromatic aberration.
+- Keep a 4-column file behaving exactly as before (no dispersion, no termination).
+- Exit-pupil bounds: compute them over the union of a few wavelengths (for example 400, 550 and
+  700 nm) so no rays are lost at the extremes.
+
+**L6.3 Aspheric surfaces.** Extend the surface model with conic `k` and even polynomial
+coefficients `A4…A16` (the standard sag equation). Intersect by Newton iteration on the sag,
+starting from the spherical hit, with a bounded number of iterations; compute the normal from the
+sag derivative. Use ISET3d's omni camera as the reference implementation and for test lenses.
+
+**L6.4 Internal focusing and breathing.** Allow several thickness columns per variable gap
+(`# focus <distance_m>` blocks in the extended format). Interpolate gaps between the given focus
+distances instead of only moving the film. This reproduces focus breathing and correct
+close-focus framing for lenses whose patents list variable-gap tables.
+
+**L6.5 Delegate:**
+- `pbrt:lensFile` (asset path) on the camera. When it's set, write `Camera "realistic"` and take
+  the f-stop and focus distance from USD's `fStop`/`focusDistance`, using
+  `aperturediameter = focal length / fStop`. The focal length is reported by the converter (L6.1)
+  or computed in pbrt.
+- Film diagonal from the USD aperture (`horizontalAperture`/`verticalAperture`, mm).
+- `pbrt:apertureShape` (`circular|pentagon|star|square|gaussian`, or an image path for custom
+  bokeh).
+- Add these to the camera `.ds` and to Blender.
+- Note: USD's `focalLength` is ignored when a lens file is used. The lens defines it. Log a
+  warning if the two differ by more than 5%.
+
+**Tests:**
+- Double-Gauss lens against the classic 4-column file: unchanged image with dispersion off.
+- Spot diagrams or edge-spread at the image centre and corner against Zemax/ISET3d numbers where
+  available.
+- Chromatic-aberration scene: black/white edges at the frame corners show colour fringing with
+  dispersion on, and none with it off.
+- Aspheric lens from ISET3d: matches its omni camera.
+- Breathing: framing changes with focus distance as the patent's tables predict.
+- CPU against HIP, per section 4.
+
+### L7. Film simulation
+
+Goal: final colour comes from a real stock's physics rather than a look LUT. The chain is: scene
+spectrum → each emulsion layer's spectral sensitivity → characteristic curve → dye densities →
+(for negatives) print stock → viewing light → observer.
+
+**Why part of it has to be in the renderer:** a layer's exposure is the scene *spectrum*
+integrated against that layer's sensitivity. It can't be recovered from an RGB render. Everything
+after exposure is a per-image transform and belongs in post.
+
+**L7.1 Stock data (`data/film/<stock>.json`):**
+- Sources: manufacturer datasheets. Kodak Vision3 (5219/5207/5213/5203), 2383/2393 print, Portra,
+  Ektar, Ektachrome; Fuji stills stocks; B&W (Double-X 5222, Tri-X, HP5); Aerochrome (false-colour
+  infrared). Digitise the curves (WebPlotDigitizer or similar). Before digitising from scratch, see
+  whether open film-simulation projects (for example agx-emulsion) already publish usable data and
+  tools; check their licences.
+- Per stock:
+  - log spectral sensitivity per layer (convert to linear);
+  - characteristic curves (density against log H) per layer, plus D-min;
+  - spectral dye density of the C/M/Y dyes (and the base or mask);
+  - MTF per layer;
+  - RMS granularity;
+  - the exposure index (EI) the data refers to.
+- Store everything resampled to 5 nm, 360–830 nm (to 900+ nm for Aerochrome, using
+  `Lambda_max` = 1100 from patch 37).
+- A validation script plots each stock's curves next to the datasheet image for checking by eye.
+
+**L7.2 Renderer: layer exposure** (extends patch 37's `hdpbrtbands` sensor):
+- A new sensor mode, `"string sensor" "hdpbrtfilm"`, with `"string hdpbrtfilmstock"` (JSON path).
+  It loads the 3 tabulated layer sensitivities (4 for stocks with an extra layer is out of scope)
+  as `PiecewiseLinearSpectrum`.
+- Output is **raw layer exposure** (identity matrix, same as `hdpbrtbands`), written as an EXR
+  with channels named `film.R/G/B` (red-, green- and blue-sensitive layers).
+- Wavelength sampling: importance-sample the sum of the three sensitivities, through the
+  existing `HdPbrtSamplesRange`/`SampleWavelengths` hook.
+- Absolute exposure: H (lux·s, the datasheets' unit) = (π/4) · L · t / N² · lens transmission.
+  Take `t` from the shutter, `N` from the camera's f-stop, and normalise so that 18% grey under
+  the stock's EI lands on the datasheet's mid-grey log H. Keep pbrt's `iso` as an exposure trim
+  in stops (`pbrt:filmExposure`). This is the step that makes the same scene look correctly
+  exposed on a 500T and a 50D stock.
+- **Alternative workflow, recommended for look development:** render `Film "spectral"`
+  (multi-band EXR, 16–32 bands) once, then run the whole film simulation in post. That lets you
+  re-shoot on any stock without re-rendering. L7.3 must accept either input: layer exposures, or
+  spectral bands it integrates itself.
+
+**L7.3 Post tool: `tools/filmsim/` (Python + numpy first; move to C++/OIIO only if too slow):**
+1. **Exposure image** (from L7.2, or by integrating a spectral EXR against the stock's curves).
+2. **Spatial effects at exposure level, per layer:**
+   - **Halation:** light scattered back from the base into the red layer (wide, red-dominant
+     glow). Strength and radius per stock; stocks without rem-jet, such as CineStill, get a
+     strong setting.
+   - **MTF:** per-layer blur from the datasheet MTF curve.
+3. **Characteristic curve:** log H → density per layer.
+4. **Grain:** density-dependent, per layer, scaled to the datasheet RMS granularity and correlated
+   between layers. Seed it from the frame number, so grain moves over time but rerendering the
+   same frame gives the same grain.
+5. **Dye densities → spectral transmittance** of the developed film: transmittance at λ is
+   10^-(sum over dyes of dye density at λ × layer density), plus D-min and the mask.
+6. Depending on the stock type:
+   - **Negative → print:** expose the print stock (2383) with a printer lamp spectrum × negative
+     transmittance, with printer-light offsets in points (`--printer-lights R G B`). Then apply
+     the print stock's characteristic curves and dye densities, project with a xenon spectrum,
+     and integrate with the CIE 1931 observer.
+   - **Reversal:** transmittance × viewing illuminant, then CIE.
+   - **Scan path:** transmittance through scanner/Status M sensitivities, output as ADX10/Cineon
+     log density for an ACES film-out style workflow.
+   - **B&W:** one layer, silver density, neutral.
+7. **Output:** XYZ → working/display space (ACEScg EXR, or display-referred through OCIO).
+8. **Gate weave and flicker:** optional, per-frame random, off by default.
+
+**L7.4 Viewport preview:**
+- Steps 3, 5, 6 and 7 are a per-pixel function of the 3 layer exposures, so bake them into a
+  3D LUT (log-encoded input). Generate OCIO views from it, for example
+  `Film / Vision3 500T → 2383`, in an `hdpbrt-film.ocio` that includes the studio config.
+- Then the Houdini or Blender viewport shows the film look live from the `hdpbrtfilm` sensor's
+  output.
+- Halation, MTF and grain are spatial, so they only appear in the final post step (or in a
+  Copernicus/Nuke node version later).
+
+**L7.5 Delegate:**
+- Settings: `pbrt:sensor = film`, `pbrt:filmStock` (menu built from `data/film/*.json`),
+  `pbrt:filmExposure` (stops), `pbrt:filmFormat` (sets the default film diagonal, for example
+  Super 35 or 35 mm full frame stills; works with L6 lens files).
+- Write the stock name, EI, shutter and f-stop into the EXR metadata, so the post tool needs no
+  extra arguments.
+
+**Tests:**
+- **Grey ramp:** densities match the datasheet characteristic curves at each step.
+- **Macbeth chart under D55 (daylight stock) and under 3200 K (tungsten stock):** neutral greys
+  after print.
+- **Spectral round trip:** integrating a spectral render in post equals the in-render
+  `hdpbrtfilm` exposure, within noise.
+- **Exposure:** an 18% card at the stock's EI lands on mid-grey density.
+- **Aerochrome:** foliage (patch 38 `hdpbrtir`) turns red, sky stays blue.
+- **Speed:** a 4K post pass completes in seconds, not minutes.
+
+---
+
+## 5. Open questions (ask Jens when the phase is reached)
+
+1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box (section 1b).
+2. **H4:** should GPU become the default `pbrt:device` once H4 passes?
+3. **H3.6:** are deformation-blurred meshes common enough in production to optimize now (one BVH
+   per time segment), or is the custom-primitive version enough?
+
+## 6. Risks
+
+- **HIPRT on gfx1151:** confirm support in phase 0. If the newest HIPRT lacks it, build HIPRT
+  from source with gfx1151 added to its targets (it compiles traversal kernels per architecture).
+- **ROCm on this kernel:** gfx1151 needs a recent kernel and firmware. Breakage after a system
+  update shows up as `rocminfo` failing, so check that first when HIP tests suddenly fail.
+- **Float differences between CPU and GPU** (fused multiply-add, fast-math, denormals): if
+  section 4 fails by small amounts across a whole image, compare with fast-math off before
+  hunting for logic bugs.
+- **Compile memory:** compiling pbrt as HIP uses much more memory than the CPU build. Keep within
+  the systemd memory cap.
+- **AMD reference drift:** their port is based on an older pbrt and HIPRT, so treat it as a guide
+  and don't copy it wholesale.
+
+---
+
+## Progress log
+
+| Date | Phase/step | Result | Notes |
+|---|---|---|---|
+| 2026-11-27 | Plan | Written | Decisions agreed with Jens: HIP first, CUDA frozen, APU managed memory, match CPU wavefront. |
+| 2026-11-27 | Plan | Updated | Expansion box with borrowed AMD/Intel/NVIDIA cards (section 1b); multi-device selection added to H1/H4. |
+| 2026-11-27 | Plan | Updated | Added L5, Gaussian splats (UsdVol ParticleField3DGaussianSplat, stochastic transparency). |
+| 2026-11-27 | Plan | Updated | Added L6, realistic lens camera (prescription converter, dispersion, aspherics, internal focus, delegate settings). |
+| 2026-11-27 | Plan | Updated | Added L7, film simulation (layer-exposure sensor, spectral-EXR workflow, negative/print/reversal post tool, OCIO viewport LUTs). |
+| 2026-11-28 | Plan | Updated | pbrt patches 43-48 (surface primvars, coat textures, emission textures, instanced/moving emitters, per-instance primvars) added to section 2, the section 4 scenes, Phase W (W10-W13), the H1 audit and H3.7b. Next free patch number: 49. |
+| 2026-11-28 | Phase 0 | Done | Kernel 7.0.0; ROCm in /opt/rocm (core-10.1), HIP 7.16; rocminfo shows gfx1151; hipcc builds and runs a gfx1151 kernel; user in render/video. HIPRT 3.2.0 built, unit tests 24/25 + 15/15 (only CudaEnabled fails). AMD reference: branch hiprt-3.2 (newer than the planned `hip`), diff in docs/amd-hip-port.diff. |
