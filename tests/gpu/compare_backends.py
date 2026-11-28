@@ -43,6 +43,13 @@ ap.add_argument('--force', action='store_true')
 ap.add_argument('--timeout', type=int, default=1800)
 ap.add_argument('--clamp', type=float, default=10.0)
 ap.add_argument('--aovs', action='store_true')
+# Fraction of hit pixels whose first-hit id/depth may differ (and the hit
+# count change): 0 between CPU integrators; GPU camera rays differ from the
+# CPU's by ulps, so silhouette pixels can hit a neighbour (use 0.002).
+ap.add_argument('--aov-tol', type=float, default=0.0)
+# Relative first-hit depth tolerance: 1e-4 between CPU integrators; CPU vs
+# GPU 1e-3 (ulp-different rays through the iterative curve intersector).
+ap.add_argument('--depth-tol', type=float, default=1e-4)
 args = ap.parse_args()
 # pbrt runs in each scene's directory (relative asset paths): make our paths absolute.
 args.outdir = os.path.abspath(args.outdir)
@@ -51,7 +58,9 @@ for k in ('pbrt', 'pbrt_test'):
     if v and os.sep in v:
         setattr(args, k, os.path.abspath(v))
 
-FLAGS = {'volpath': [], 'wavefront': ['--wavefront'], 'gpu': ['--gpu']}
+# hybrid: GPU kernels with CPU ray tracing (GPUPLAN H2, pbrt-hip --gpu-hybrid).
+FLAGS = {'volpath': [], 'wavefront': ['--wavefront'], 'gpu': ['--gpu'],
+         'hybrid': ['--gpu-hybrid']}
 
 
 def read_pfm(path):
@@ -152,15 +161,16 @@ for name, scene, spp, aovstat in scenes:
             id_bad = int((both & ((i0[..., 0] != it[..., 0]) | (i0[..., 1] != it[..., 1]))).sum())
             with np.errstate(invalid='ignore', divide='ignore'):
                 zrel = np.abs(zt[..., 0] - za0[..., 0]) / np.maximum(np.abs(za0[..., 0]), 1e-6)
-            z_bad = int((both & (zrel > 1e-4)).sum())
+            z_bad = int((both & (zrel > args.depth_tol)).sum())
             if aovstat:
                 z_bad = hit_diff = id_bad = 0
+            allow = int(args.aov_tol * max(int(both.sum()), 1))
             af = np.sqrt(((za0[..., 1] - zb[..., 1]) ** 2).mean())
             ae = np.sqrt(((zt[..., 1] - za0[..., 1]) ** 2).mean())
             ma, mt2 = za0[..., 1].mean(), zt[..., 1].mean()
             a_ok = (aovstat or ae <= 1.25 * af or ae < 1e-6) and \
                 abs(mt2 - ma) <= max(0.005 * ma, 1e-4)
-            aov_ok = id_bad == 0 and z_bad == 0 and hit_diff == 0 and a_ok
+            aov_ok = id_bad <= allow and z_bad <= allow and abs(hit_diff) <= allow and a_ok
             detail += '  aovs: ids bad %d, depth bad %d, hit pixels %+d, alpha %.4f/%.4f %s' % (
                 id_bad, z_bad, hit_diff, mt2, ma, 'ok' if a_ok else 'BAD')
             if not aov_ok:

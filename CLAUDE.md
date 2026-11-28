@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (49 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (50 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -261,6 +261,23 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `<image>.za.pfm` (depth, coverage) and `.ids.pfm`. Volpath images are bit-identical to
    patch 48 (it keeps its own copy of the terminator weight: the inline shared one changes
    FP contraction).
+50. HIP backend (GPUPLAN H1): `cmake -DPBRT_GPU_BACKEND=HIP -DGPU_TARGETS=gfx1151
+   -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++` builds `pbrt-hip` (in `build/pbrt-hip`):
+   the CUDA-language files compile as HIP (`-fgpu-rdc`), the rest as plain C++. GPU code uses
+   `gpu/backend.h`'s `gpu*` names and `GPU_CHECK` (CUDA or HIP runtime), never raw cuda*/hip*;
+   `gpu/backend.cpp` holds calls that differ and `GPUSelfTest` (`pbrt_test --test-filter
+   GPUBackend*`). Macros in `pbrt.h`: `PBRT_GPU_HIP`, `PBRT_GPU_CUDA`, `PBRT_GPU_LANG`. HIP
+   specifics: no directed rounding (CPU's conservative NextFloatUp/Down), no mipmapped texture
+   objects (level 0), NanoVDB wrapped in `force_cuda_host_device`, MemcpyToSymbol targets
+   `__device__` in both passes. hdPbrt data read by kernels lives in the scene allocator (albedo
+   tables copied on GPU runs, mesh-emitter vectors, IES image, the aggregate's shapes). `--gpu`
+   stops after loading (no HIP aggregate until H3); `--gpu-hybrid` runs the kernels on the GPU
+   with CPU ray tracing (`CPUAggregate`, synchronized around each call; matches CPU wavefront on
+   all 76 comparison scenes). GPU image textures honor `encoding` and `colorspace` (non-sRGB
+   8-bit decoded to half), keep MIP levels (no anisotropy on HIP); displacement gets CPU
+   versions of its image textures (`NamedTextures::ShapeFloatTextures`). AMD's workaround for a
+   ROCm miscompile in `DiffuseTransmissionBxDF::f`. OptiX, the interactive window and imgtool's
+   OptiX commands are CUDA-only. CPU output unchanged.
 
 ## Done in the 2026-11-22 session
 

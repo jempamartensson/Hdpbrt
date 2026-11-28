@@ -85,7 +85,7 @@ done
 # in a smooth coat), or a fast scene whose 64-spp noise floor is too rough.
 sed -i 's|^\(terminator_scene .*\)$|\1 spp=1024|; s|^\(implicit_scene .*\)$|\1 spp=256|; s|^\(pyro_f[0-9] .*\)$|\1 spp=256|; s|^\(volume_scene .*\)$|\1 aovs=stat|' "$list"
 # First hits through media or thin walls (compare_backends.py aovs=stat).
-sed -i 's|^\(mat_pbr--anisotropic_vdf_volume_only .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--soapbubble .*\)$|\1 aovs=stat|; s|^\(mat_standard_surface--input_thin_walled .*\)$|\1 aovs=stat|' "$list"
+sed -i 's|^\(mat_pbr--anisotropic_vdf_volume_only .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--soapbubble .*\)$|\1 aovs=stat|; s|^\(mat_standard_surface--input_thin_walled .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--feature_opacity .*\)$|\1 aovs=stat|' "$list"
 # Coverage (alpha) is only recorded without a dome: a no-dome variant of
 # curves_points for the --aovs check.
 cp_scene=$(awk '$1 == "curves_points" {print $2}' "$list")
