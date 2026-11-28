@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (51 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (52 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -286,6 +286,13 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    primitive/BVH object are in managed memory (`GPUVisibleAllocator`, `GPUVisibleNew` in
    `gpu/memory.h`); CPU runs keep their allocations. 76/76 vs CPU wavefront; HIPRT traversal
    (H3b) is the speed step.
+52. HIPRT traversal (GPUPLAN H3b): `PBRT_HIPRT_PATH` (default `../hiprt`, a built HIPRT 3.2
+   checkout) compiles HIPRT's device library for `GPU_TARGETS` and device-links it into
+   `pbrt-hip`; libhiprt builds BVHs, compiling its build kernels at run time from `HIPRT_PATH`
+   (pbrt sets it to that tree; cache `HDPBRT_HIPRT_CACHE`, default `~/.cache/hdpbrt/hiprt`).
+   GPU runs traverse an AABB-list geometry over the root BVH's primitives whose leaf test is the
+   primitive's own `Intersect` (`gpu/hiprt.h/.cpp`, `intersectFunc`): hits identical to pbrt's
+   BVH; `HDPBRT_HIPRT=0` turns it off. `--bvh-quality fast|balanced|quality` (default quality).
 
 ## Done in the 2026-11-22 session
 
