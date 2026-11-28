@@ -273,6 +273,22 @@ systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pb
   `tests/gpu/compare_backends.py --ref wavefront --test gpu --pbrt build/pbrt-dev/pbrt
   --pbrt-test build/pbrt-hip/pbrt-hip --aovs --aov-tol 0.002 --depth-tol 1e-3`.
 - Time to first pixel (1 spp, gfx1151): 1.3-2.1 s vs 0.8-1.3 s on the CPU (HIP start-up).
+- Render times, 256 spp, wall (2026-11-29; Strix Halo: 16-core CPU, Radeon 8060S iGPU with 20 CUs;
+  GPUPLAN H5). The GPU beats CPU wavefront 2-8x and about ties volpath, the fastest CPU path;
+  subsurface is slower on the GPU (the walk keeps a few rays alive for ~320 wavefront passes, each
+  launching every stage kernel: launch overhead), glass 3x volpath.
+
+| scene | volpath | CPU wavefront | GPU (pbrt-hip) |
+|---|---|---|---|
+| test_scene | 14.1 s | 57.8 s | 14.7 s |
+| volume_scene | 15.2 s | 121.7 s | 22.1 s |
+| curves_points | 5.6 s | 45.6 s | 7.4 s |
+| gen_displacement | 15.7 s | 51.4 s | 15.0 s |
+| gen_instanced_lights_100 | 7.0 s | 30.6 s | 7.2 s |
+| mat_open_pbr--glass | 3.1 s | 12.4 s | 9.7 s |
+| mat_open_pbr--feature_subsurface | 7.4 s | 85.4 s | 115.0 s |
+| pyro_f3 | 4.3 s | 8.7 s | 6.7 s |
+
 
 ## Tests (test/)
 

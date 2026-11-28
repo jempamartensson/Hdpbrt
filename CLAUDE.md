@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (53 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (54 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -293,6 +293,13 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    GPU runs traverse an AABB-list geometry over the root BVH's primitives whose leaf test is the
    primitive's own `Intersect` (`gpu/hiprt.h/.cpp`, `intersectFunc`): hits identical to pbrt's
    BVH; `HDPBRT_HIPRT=0` turns it off. `--bvh-quality fast|balanced|quality` (default quality).
+53. GPU delegate support (GPUPLAN H4): `GPUInit` prefers a discrete GPU without `--gpu-device`;
+   HIP streams the display from the film (all channels); `GPUVisibleNew` uses per-thread
+   monotonic buffers over managed memory.
+54. GPU performance (GPUPLAN H5): hardware HIPRT triangles for static alpha-free top-level
+   triangles (pbrt's Intersect confirms the candidate; rejected candidates fall back to pbrt's BVH;
+   `HDPBRT_HIPRT_TRIANGLES=0` off), `PBRT_HIP_LAUNCH_BOUND` 256 (fewer spills), 2M work items per
+   pass on HIP (`HDPBRT_WAVEFRONT_BATCH`), HIPRT builds from the cache dir (Orochi's `./cache/`).
 
 ## Done in the 2026-11-22 session
 
