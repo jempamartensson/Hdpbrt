@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (50 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (51 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -278,6 +278,14 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    versions of its image textures (`NamedTextures::ShapeFloatTextures`). AMD's workaround for a
    ROCm miscompile in `DiffuseTransmissionBxDF::f`. OptiX, the interactive window and imgtool's
    OptiX commands are CUDA-only. CPU output unchanged.
+51. GPU ray tracing on HIP (GPUPLAN H3a): `pbrt-hip --gpu` traverses pbrt's own BVH and
+   primitives in kernels (`CPUAggregate` launches its entry points as kernels on GPU runs;
+   `HdPbrtForQueued`), so every hdPbrt hit feature matches the CPU exactly. Primitive dispatch,
+   all primitive/BVH `Intersect`/`IntersectP` and curve intersection are host-device (kd-tree:
+   device stub). On GPU runs BVH nodes, primitive arrays, `MotionPrimitive` keys and every
+   primitive/BVH object are in managed memory (`GPUVisibleAllocator`, `GPUVisibleNew` in
+   `gpu/memory.h`); CPU runs keep their allocations. 76/76 vs CPU wavefront; HIPRT traversal
+   (H3b) is the speed step.
 
 ## Done in the 2026-11-22 session
 
