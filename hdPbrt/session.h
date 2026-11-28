@@ -52,6 +52,7 @@ public:
     bool IsRunning() const { return _pid.load() > 0; }
 
     double ElapsedSeconds() const;
+    const std::string &LogFile() const { return _logFile; }
 
 private:
     void _ServerLoop();

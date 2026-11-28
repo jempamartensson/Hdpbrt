@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (52 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (53 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -673,6 +673,13 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   spheres 1.01-1.04x, lamp pools 0.96-0.99x (unbound displayColor: Karma's darker default as
   before). Not per instance: displacement (one diced prototype), alpha cutouts. Materials run47
   34/8/0 identical, linking identical, run_instanced_lights.sh unchanged.
+- GPU rendering (2026-11-28, GPUPLAN H1-H4, pbrt patches 50-53): `pbrt:device` = cpu | gpu
+  (default cpu; `HDPBRT_DEVICE` overrides it, as Houdini's viewport sends every setting) runs
+  `pbrt-hip --gpu --bvh-quality fast` found next to `pbrt` (install dirs link it; `GPU=1
+  scripts/build.sh` builds it with HIPRT); without `pbrt-hip` or `/dev/kfd` one warning and the
+  CPU. `pbrt:gpuDevice` (-1 automatic) -> `--gpu-device`. Render stat `pbrt:device` shows pbrt's
+  "GPU n:" line. GPU mode is always the wavefront integrator. Matches CPU wavefront on all 76
+  comparison scenes; live viewport (depth, alpha, picks, live edits) and Blender checked on GPU.
 - Wavefront integrator mode (2026-11-28, GPUPLAN W9, pbrt patch 49): hidden setting
   `pbrt:integratorMode` = volpath | wavefront (not in the settings UI or .ds files; env
   `HDPBRT_INTEGRATOR_MODE` is its default, for tests) adds `--wavefront` to pbrt's command

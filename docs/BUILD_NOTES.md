@@ -251,6 +251,29 @@ Gotchas:
 - Replace `install/houdini/hdPbrt.so` with cp to a temp name + mv while Houdini is running
   (`ninja install` would overwrite the mapped file in place).
 
+## GPU build (pbrt-hip)
+
+`GPU=1 scripts/build.sh`, or by hand (`build/pbrt-hip` here):
+
+```bash
+cmake -G Ninja -S src/pbrt-v4 -B build/pbrt-hip -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_CXX_COMPILER=/opt/rocm/llvm/bin/clang++ -DCMAKE_C_COMPILER=/opt/rocm/llvm/bin/clang \
+      -DPBRT_GPU_BACKEND=HIP -DGPU_TARGETS=gfx1151 -DPBRT_HIPRT_PATH=$PWD/src/hiprt
+systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pbrt-hip -j8 pbrt_exe
+```
+
+- HIPRT 3.2 is built in its own checkout first (`src/hiprt`, CMake/Ninja into `build/hiprt`,
+  `BITCODE`/`BAKE_KERNEL` off). pbrt compiles HIPRT's device library for `GPU_TARGETS` and
+  device-links it; at run time libhiprt compiles its BVH-build kernels from that checkout
+  (`HIPRT_PATH`, set by pbrt) and caches them (`HDPBRT_HIPRT_CACHE`, `~/.cache/hdpbrt/hiprt`;
+  ~10 s once per builder). HIPRT 3.2.0's `BAKE_KERNEL` leaves out `hiprt_types.h`: don't use it.
+- `pbrt-hip --gpu` renders on the GPU; `--gpu-hybrid` traces rays on the CPU (debugging);
+  `--bvh-quality fast|balanced|quality`; `HDPBRT_HIPRT=0` uses pbrt's own BVH on the GPU.
+- Checks: `pbrt_test --test-filter GPUBackend*` (kernels, atomics) and
+  `tests/gpu/compare_backends.py --ref wavefront --test gpu --pbrt build/pbrt-dev/pbrt
+  --pbrt-test build/pbrt-hip/pbrt-hip --aovs --aov-tol 0.002 --depth-tol 1e-3`.
+- Time to first pixel (1 spp, gfx1151): 1.3-2.1 s vs 0.8-1.3 s on the CPU (HIP start-up).
+
 ## Tests (test/)
 
 - `tests/typhoon/run_usdlux.sh`: Typhoon's usdlux regression suite (328 frames of every

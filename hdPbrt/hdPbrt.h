@@ -52,6 +52,8 @@ PXR_NAMESPACE_OPEN_SCOPE
     ((maxDepth, "pbrt:maxDepth"))               \
     ((integrator, "pbrt:integrator"))           \
     ((integratorMode, "pbrt:integratorMode"))   \
+    ((device, "pbrt:device"))                   \
+    ((gpuDevice, "pbrt:gpuDevice"))             \
     ((sampler, "pbrt:sampler"))                 \
     ((threads, "pbrt:threads"))                 \
     ((regularize, "pbrt:regularize"))           \
@@ -823,6 +825,11 @@ private:
     std::mutex _linkMutex;
     std::map<TfToken, int> _linkBits;
     hdpbrt::PbrtSession _session;
+    // GPUPLAN H4: what the last render ran on ("cpu", or "gpu" and pbrt's
+    // "GPU n: <name>" line, read from its log); warn once about a fallback.
+    std::string _renderDevice = "cpu";
+    mutable std::string _gpuName;
+    bool _warnedGpuFallback = false;
     int _renderCount = 0;
     GfVec2f _shutter{0.f, 0.f};
 

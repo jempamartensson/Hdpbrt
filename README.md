@@ -36,7 +36,13 @@ within 2.5% at high sample counts; the published references are 16 spp (`tests/t
 ```bash
 scripts/build.sh                 # pbrt + Houdini flavor, into ./install/houdini
 BLENDER=1 USD_SOURCE=... TBB_INCLUDE=... scripts/build.sh   # also the Blender flavor
+GPU=1 scripts/build.sh           # also pbrt-hip (AMD GPUs, ROCm + HIPRT 3.2)
 ```
+
+GPU rendering (`pbrt:device` gpu) needs `pbrt-hip`, built against ROCm (HIP 7) and HIPRT 3.2
+for the cards in `GPU_TARGETS` (default `gfx1151`, the Radeon 8060S). It renders with pbrt's
+wavefront integrator on the GPU and matches the CPU wavefront integrator on the test scenes;
+progress and design are in [GPUPLAN.md](GPUPLAN.md).
 
 The Houdini flavor builds against `$HFS` (default `/opt/hfs22.0.508`). The Blender flavor builds
 against Blender's `libusd_ms.so` with OpenUSD v26.08 source headers and the generated
@@ -65,9 +71,14 @@ Render settings: `pbrt:pixelSamples`, `pbrt:maxDepth`, `pbrt:integrator`, `pbrt:
 `pbrt:displacement` (true displacement, default on), `pbrt:dicingRate` (displaced triangle edge
 length in pixels, default 2), `pbrt:dicingMaxTriangles` (per displaced mesh, default 20M),
 `pbrt:materialPreview` (render materials' UsdPreviewSurface instead of their MaterialX or Karma
-Material Builder graph, to compare; default off), `pbrt:exportPath`.
+Material Builder graph, to compare; default off), `pbrt:exportPath`,
+`pbrt:device` (`cpu` or `gpu`: `pbrt-hip` next to `pbrt`, wavefront integrator, so
+`pbrt:integrator` doesn't apply; falls back to the CPU with one warning without `pbrt-hip` or
+an AMD GPU), `pbrt:gpuDevice` (-1: automatic, prefers a discrete GPU).
 
 Environment: `HDPBRT_PBRT_EXECUTABLE`, `HDPBRT_TMPDIR`, `HDPBRT_KEEP_TMP=1`,
+`HDPBRT_DEVICE=cpu|gpu` (overrides `pbrt:device`), `HDPBRT_HIPRT_CACHE` (HIPRT's compiled
+kernels, default `~/.cache/hdpbrt/hiprt`), `HDPBRT_HIPRT=0` (GPU traversal without HIPRT),
 `HDPBRT_DEBUG=1` (prints AOV bindings and mesh primvars), `HDPBRT_REVERSED_DEPTH=0/1`
 (Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build).
 

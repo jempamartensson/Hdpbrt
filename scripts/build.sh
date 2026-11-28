@@ -3,9 +3,11 @@
 #
 #   scripts/build.sh                 # Houdini flavor only
 #   BLENDER=1 scripts/build.sh       # also the Blender 5.3 flavor (see docs/BUILD_NOTES.md)
+#   GPU=1 scripts/build.sh           # also pbrt-hip (AMD GPUs: ROCm in $ROCM, HIPRT 3.2)
 #
 # Variables: WORK (default ./_work: pbrt source + build dirs), PREFIX (default ./install),
 # HFS (default /opt/hfs22.0.508), J (parallel jobs, default 8).
+# For GPU=1: ROCM (default /opt/rocm), GPU_TARGETS (default gfx1151; e.g. "gfx1100;gfx1151").
 # For the Blender flavor: BLENDER_LIB, USD_SOURCE (OpenUSD v26.08 source tree), TBB_INCLUDE
 # (oneTBB 2022.3 include dir), PYTHON_INCLUDE (Python 3.13 headers, e.g. Houdini's),
 # OSD_INCLUDE (a dir containing OpenSubdiv 3.7's opensubdiv/; default: a link to Houdini's).
@@ -55,9 +57,30 @@ if [ "${BLENDER:-0}" = 1 ]; then
   flavors="houdini blender"
 fi
 
+# Optional: pbrt-hip, the HIP (AMD GPU) build with HIPRT traversal (pbrt:device gpu).
+if [ "${GPU:-0}" = 1 ]; then
+  ROCM=${ROCM:-/opt/rocm}
+  GPU_TARGETS=${GPU_TARGETS:-gfx1151}
+  HIPRT_COMMIT=0629d08  # HIPRT 3.2.0
+  if [ ! -d "$WORK/hiprt/.git" ]; then
+    git clone https://github.com/GPUOpen-LibrariesAndSDKs/HIPRT.git "$WORK/hiprt"
+    git -C "$WORK/hiprt" checkout $HIPRT_COMMIT
+  fi
+  # BITCODE/BAKE_KERNEL off: libhiprt compiles its BVH-build kernels at run time
+  # from this tree (pbrt-hip points HIPRT_PATH here).
+  cmake -G Ninja -S "$WORK/hiprt" -B "$WORK/build/hiprt" -DCMAKE_BUILD_TYPE=Release \
+        -DHIP_PATH="$ROCM" -DBITCODE=OFF -DBAKE_KERNEL=OFF -DGENERATE_BAKE_KERNEL=OFF
+  ninja -C "$WORK/build/hiprt" -j$J
+  cmake -G Ninja -S "$WORK/pbrt-v4" -B "$WORK/build/pbrt-hip" -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_CXX_COMPILER="$ROCM/llvm/bin/clang++" -DCMAKE_C_COMPILER="$ROCM/llvm/bin/clang" \
+        -DPBRT_GPU_BACKEND=HIP -DGPU_TARGETS="$GPU_TARGETS" -DPBRT_HIPRT_PATH="$WORK/hiprt"
+  ninja -C "$WORK/build/pbrt-hip" -j$J pbrt_exe
+fi
+
 # pbrt + imgtool next to each plugin (the delegate looks there first)
 for f in $flavors; do
   ln -sfn "$WORK/build/pbrt/pbrt" "$PREFIX/$f/pbrt"
+  [ "${GPU:-0}" = 1 ] && ln -sfn "$WORK/build/pbrt-hip/pbrt-hip" "$PREFIX/$f/pbrt-hip"
   ln -sfn "$WORK/build/pbrt/imgtool" "$PREFIX/$f/imgtool"
   # The VDB -> NanoVDB converter is built with the Houdini flavor; share it.
   [ "$f" = houdini ] || ln -sfn "$PREFIX/houdini/hdpbrt_vdb2nvdb" "$PREFIX/$f/hdpbrt_vdb2nvdb"

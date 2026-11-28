@@ -137,6 +137,10 @@ void HdPbrtRenderDelegate::_Init()
         VtValue(20000000));
     add("Material Preview (UsdPreviewSurface instead of MaterialX / Karma graphs)",
         HdPbrtSettingsTokens->materialPreview, VtValue(false));
+    // GPUPLAN H4: gpu runs pbrt-hip --gpu (wavefront integrator; falls back to
+    // the CPU, with one warning, without pbrt-hip or an AMD GPU).
+    add("Device (cpu, gpu)", HdPbrtSettingsTokens->device, VtValue(std::string("cpu")));
+    add("GPU Device (-1 = automatic)", HdPbrtSettingsTokens->gpuDevice, VtValue(-1));
     _PopulateDefaultSettings(_settingDescriptors);
 
     std::string base = TfGetenv("HDPBRT_TMPDIR");
@@ -249,6 +253,22 @@ VtDictionary HdPbrtRenderDelegate::GetRenderStats() const
     d["rendererName"] = std::string("pbrt-v4");
     d["totalClockTime"] = _session.ElapsedSeconds();
     d["percentDone"] = _session.IsFinished() ? 100.0 : 0.0;
+    std::string device = _renderDevice;
+    if (device == "gpu") {
+        if (_gpuName.empty()) {
+            // pbrt prints "GPU n: <name> (<arch>, ...), HIP" at start-up.
+            std::ifstream log(_session.LogFile());
+            std::string line;
+            for (int i = 0; i < 20 && std::getline(log, line); ++i)
+                if (line.rfind("GPU ", 0) == 0) {
+                    _gpuName = line;
+                    break;
+                }
+        }
+        if (!_gpuName.empty())
+            device += " (" + _gpuName + ")";
+    }
+    d["pbrt:device"] = device;
     return d;
 }
 
@@ -896,8 +916,41 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     if (GetSetting<std::string>(HdPbrtSettingsTokens->integratorMode,
                                 TfGetenv("HDPBRT_INTEGRATOR_MODE", "volpath")) == "wavefront")
         extra.push_back("--wavefront");
-    return _session.Start(_PbrtExecutable(), sceneFile, pfm, log, width, height, threads,
-                          extra);
+    // GPUPLAN H4: pbrt:device gpu runs pbrt-hip (next to pbrt) on the GPU, with
+    // the wavefront integrator (pbrt:integrator doesn't apply; threads only
+    // load the scene).
+    std::string exe = _PbrtExecutable();
+    _renderDevice = "cpu";
+    // HDPBRT_DEVICE=cpu|gpu overrides the setting (tests; Houdini's viewport
+    // sends every setting, so a default from the environment wouldn't apply).
+    std::string device = TfGetenv("HDPBRT_DEVICE");
+    if (device.empty())
+        device = GetSetting<std::string>(HdPbrtSettingsTokens->device, "cpu");
+    if (device == "gpu") {
+        const std::string hip =
+            (std::filesystem::path(exe).parent_path() / "pbrt-hip").string();
+        const bool haveHip = access(hip.c_str(), X_OK) == 0;
+        const bool haveGpu = access("/dev/kfd", R_OK | W_OK) == 0;
+        if (haveHip && haveGpu) {
+            exe = hip;
+            _renderDevice = "gpu";
+            extra.push_back("--gpu");
+            // HIPRT's fast builder: 10x faster builds, trace time within noise.
+            extra.push_back("--bvh-quality");
+            extra.push_back("fast");
+            const int gpuDevice = GetSetting<int>(HdPbrtSettingsTokens->gpuDevice, -1);
+            if (gpuDevice >= 0) {
+                extra.push_back("--gpu-device");
+                extra.push_back(std::to_string(gpuDevice));
+            }
+        } else if (!_warnedGpuFallback) {
+            _warnedGpuFallback = true;
+            TF_WARN("hdPbrt: pbrt:device gpu: %s; rendering on the CPU.",
+                    !haveHip ? ("no " + hip).c_str() : "no AMD GPU (/dev/kfd)");
+        }
+    }
+    _gpuName.clear();
+    return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

@@ -25,6 +25,11 @@ SETTINGS = [
     ('pbrt:sampler', 'Sampler', 'menu', 'zsobol',
      ['zsobol', 'sobol', 'paddedsobol', 'halton', 'pmj02bn', 'stratified', 'independent'],
      'Sampling', "pbrt's sampler."),
+    ('pbrt:device', 'Device', 'menu', 'cpu', ['cpu', 'gpu'], 'Device',
+     'gpu renders with pbrt-hip on an AMD GPU (wavefront integrator; Integrator does not apply). '
+     'Without pbrt-hip or a GPU it falls back to the CPU with a warning.'),
+    ('pbrt:gpuDevice', 'GPU Device', 'int', -1, (-1, 16), 'Device',
+     'Which GPU (index as pbrt-hip lists it); -1 picks automatically.'),
     ('pbrt:maxDepth', 'Max Depth', 'int', 5, (1, 64), 'Integrator',
      'Maximum path length (1 = direct lighting only).'),
     ('pbrt:integrator', 'Integrator', 'menu', 'volpath',

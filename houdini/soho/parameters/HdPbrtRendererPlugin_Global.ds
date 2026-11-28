@@ -69,6 +69,61 @@
     }
 
     parm {
+        name    "xn__pbrtdevice_control_c5a"
+        label   "Device"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtdevice_bsa"
+        label   "Device"
+        type    string
+        size    1
+        default { "cpu" }
+        menu {
+            "cpu" "cpu"
+            "gpu" "gpu"
+        }
+        help    "gpu renders with pbrt-hip on an AMD GPU (wavefront integrator; Integrator does not apply). Without pbrt-hip or a GPU it falls back to the CPU with a warning."
+        parmtag { "spare_category" "Device" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "token" }
+        disablewhen "{ xn__pbrtdevice_control_c5a == block } { xn__pbrtdevice_control_c5a == none }"
+    }
+
+    parm {
+        name    "xn__pbrtgpuDevice_control_79a"
+        label   "GPU Device"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtgpuDevice_6wa"
+        label   "GPU Device"
+        type    integer
+        size    1
+        default { -1 }
+        range   { -1 16 }
+        help    "Which GPU (index as pbrt-hip lists it); -1 picks automatically."
+        parmtag { "spare_category" "Device" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ xn__pbrtgpuDevice_control_79a == block } { xn__pbrtgpuDevice_control_79a == none }"
+    }
+
+    parm {
         name    "xn__pbrtmaxDepth_control_l8a"
         label   "Max Depth"
         type    string

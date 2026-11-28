@@ -66,6 +66,8 @@ class PbrtHydraRenderEngine(bpy.types.HydraRenderEngine):
             'pbrt:pixelSamples': s.viewport_samples if viewport else s.samples,
             'pbrt:maxDepth': s.max_depth,
             'pbrt:integrator': s.integrator,
+            'pbrt:device': s.device,
+            'pbrt:gpuDevice': s.gpu_device,
             'pbrt:sampler': s.sampler,
             'pbrt:threads': s.threads,
             'pbrt:regularize': s.regularize,
@@ -90,6 +92,15 @@ class PbrtSceneProperties(bpy.types.PropertyGroup):
         default=64, min=1, soft_max=4096)
     max_depth: bpy.props.IntProperty(
         name="Max Bounces", default=5, min=1, max=128)
+    device: bpy.props.EnumProperty(
+        name="Device",
+        description="GPU renders with pbrt-hip on an AMD GPU (wavefront integrator); "
+                    "without pbrt-hip or a GPU it falls back to the CPU",
+        items=[('cpu', "CPU", ""), ('gpu', "GPU", "")],
+        default='cpu')
+    gpu_device: bpy.props.IntProperty(
+        name="GPU Device", description="Which GPU; -1 picks automatically",
+        default=-1, min=-1, max=16)
     integrator: bpy.props.EnumProperty(
         name="Integrator",
         items=[('volpath', "Volumetric Path", ""),
@@ -134,8 +145,13 @@ class PBRT_HYDRA_RENDER_PT_settings(bpy.types.Panel):
         col = layout.column(align=True)
         col.prop(s, "viewport_samples")
         col.prop(s, "samples")
+        layout.prop(s, "device")
+        if s.device == 'gpu':
+            layout.prop(s, "gpu_device")
         layout.prop(s, "max_depth")
-        layout.prop(s, "integrator")
+        row = layout.row()
+        row.enabled = s.device == 'cpu'
+        row.prop(s, "integrator")
         layout.prop(s, "sampler")
         layout.prop(s, "threads")
         layout.prop(s, "regularize")
