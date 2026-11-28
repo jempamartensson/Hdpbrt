@@ -21,9 +21,11 @@ public:
 
     // Kill any running render, then start pbrt on sceneFile. The scene's Film
     // must write to outputPfm with resolution width x height.
+    // extraArgs go on pbrt's command line before the scene (e.g. --wavefront).
     bool Start(const std::string &pbrtExe, const std::string &sceneFile,
                const std::string &outputPfm, const std::string &logFile,
-               int width, int height, int nThreads);
+               int width, int height, int nThreads,
+               const std::vector<std::string> &extraArgs = {});
 
     // Kill the running render, if any.
     void Stop();

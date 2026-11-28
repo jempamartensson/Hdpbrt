@@ -51,6 +51,7 @@ PXR_NAMESPACE_OPEN_SCOPE
     ((pixelSamples, "pbrt:pixelSamples"))       \
     ((maxDepth, "pbrt:maxDepth"))               \
     ((integrator, "pbrt:integrator"))           \
+    ((integratorMode, "pbrt:integratorMode"))   \
     ((sampler, "pbrt:sampler"))                 \
     ((threads, "pbrt:threads"))                 \
     ((regularize, "pbrt:regularize"))           \

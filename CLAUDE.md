@@ -11,7 +11,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (48 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (49 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -242,6 +242,25 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    shape's (USD: instance primvars override the prototype's); instanced emitters pass them to
    their samples (`DiffuseAreaLight::hdpbrtInstPv`). Alpha textures are evaluated inside the
    prototype (before the instance adds its primvars): per-instance opacity doesn't cut out.
+49. Wavefront integrator (`--wavefront`, the GPU path's integrator; GPUPLAN.md phase W) brought
+   up to volpath's hdPbrt behaviour, checked on the CPU against volpath
+   (`tests/gpu/compare_backends.py`). Upstream fixes: infinite lights were collected by class
+   (`l.Type() == LightType::Infinite` now, so the angular DistantLight is seen), depth was
+   gated by loop iteration (now per ray; loop cap maxDepth + 64 + 256),
+   `MediumSampleQueue::Push(RayWorkItem, tMax)` left depth unset, the `VisibleSurface` SOA
+   dropped the ids (patch 3). hdPbrt features ported: interface emitters end paths (14),
+   light/shadow linking (9, 31; helpers `HdPbrtLit`/`HdPbrtBlocks`/`HdPbrtInLink` moved to
+   lights.h, `LightSampleContext::hdpbrtLinkMask`), camera-hidden lights, primvar emission and
+   mesh-emitter MIS pdfs (46, 47: `HdPbrtAreaPDF(light, ctx, wi, p, n, time, tri)`; work items
+   carry time, emitter triangle, primvar hit), terminator lift (26), thin-wall pass-through
+   (27: `HdPbrtLayeredMaterial::HdPbrtThinWall()`, shadow rays through `TraceTransmittance`
+   when the scene has thin walls or shadow links), subsurface walk budget (23: per-ray
+   `sssSteps`), pyro `LeIsCoefficient` (35), hero-only MIS averages (24: `HdPbrtMisAverage`
+   in util/spectrum.h). CPU display stream sends A/Z/primId/instanceId as volpath does.
+   Test hook (both integrators): `HDPBRT_DUMP_AOVS` makes `RGBFilm::WriteImage` also write
+   `<image>.za.pfm` (depth, coverage) and `.ids.pfm`. Volpath images are bit-identical to
+   patch 48 (it keeps its own copy of the terminator weight: the inline shared one changes
+   FP contraction).
 
 ## Done in the 2026-11-22 session
 
@@ -622,6 +641,12 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   spheres 1.01-1.04x, lamp pools 0.96-0.99x (unbound displayColor: Karma's darker default as
   before). Not per instance: displacement (one diced prototype), alpha cutouts. Materials run47
   34/8/0 identical, linking identical, run_instanced_lights.sh unchanged.
+- Wavefront integrator mode (2026-11-28, GPUPLAN W9, pbrt patch 49): hidden setting
+  `pbrt:integratorMode` = volpath | wavefront (not in the settings UI or .ds files; env
+  `HDPBRT_INTEGRATOR_MODE` is its default, for tests) adds `--wavefront` to pbrt's command
+  line (`PbrtSession::Start` extra args). CPU only until a GPU build exists (HWPLAN.md).
+  Checked in the live viewport (wavefront): image, no-dome alpha, all 7 vp_pick.py picks.
+  `tests/gpu/compare_backends.py --aovs` compares depth/ids/coverage between integrators.
 - Per-object dicing (2026-11-27, hdPbrt only): constant primvars `pbrt:dicingRate` /
   `pbrt_dicingRate` (pixels, over the render setting), `karma:object:dicingquality` (divides
   the rate, min 0.01; Karma's meaning: 2 = twice as fine) and `pbrt:dicingMaxTriangles` /

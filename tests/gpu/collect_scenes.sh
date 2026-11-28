@@ -4,7 +4,8 @@
 # with HDPBRT_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
 # scenes of tests/instanced_lights.
 #
-#   OUT=<work dir> [SUITE=<typhoon-test-suite>] tests/gpu/collect_scenes.sh
+#   OUT=<work dir> [SUITE=<typhoon-test-suite>] [PYRO_SCENE=<pyro_scene.usda>] \
+#   tests/gpu/collect_scenes.sh
 #
 # Writes $OUT/scenes/<name>/... and $OUT/scenes.txt ("name path" per line).
 # HYTHON as elsewhere (default "rez env houdini-22 hdpbrt -- hython"). With
@@ -20,16 +21,17 @@ list="$OUT/scenes.txt"
 : > "$list"
 
 # One USD scene -> its last written pbrt scene. $1 name, $2 usda, $3 "rs"
-# (RenderSettings: render_hdpbrt.py) or "cam" (render_settings.py, /World/cam).
+# (RenderSettings: render_hdpbrt.py) or "cam" (render_settings.py, /World/cam),
+# $4 frame (default 1).
 collect() {
-  local name=$1 usd=$2 mode=$3
+  local name=$1 usd=$2 mode=$3 frame=${4:-1}
   local dir="$OUT/scenes/$name"
   rm -rf "$dir"; mkdir -p "$dir"
   if [ "$mode" = rs ]; then
-    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" 1:1 \
+    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" $frame:$frame \
       "$dir/img" pbrt:maxDepth=16 pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   else
-    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" 1 \
+    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" $frame \
       pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   fi
   local scene
@@ -59,6 +61,12 @@ for s in primvars curves_points inputs_pv instance_primvars instanced_lights_100
   [ -f "$gen/$s.usda" ] && collect "gen_$s" "$gen/$s.usda" rs || echo "not generated: $s"
 done
 
+# Karma pyro shader (fire emission as a coefficient, patch 35): PYRO_SCENE, the
+# pyro_scene.usda tests/pyro/run_pyro.sh builds (frames 1-5).
+if [ -n "${PYRO_SCENE:-}" ]; then
+  for f in 1 2 3 4 5; do collect "pyro_f$f" "$PYRO_SCENE" rs $f; done
+fi
+
 # Typhoon material fixtures.
 if [ -n "${SUITE:-}" ]; then
   for g in pbr open_pbr standard_surface; do
@@ -73,4 +81,18 @@ python3 "$tests/instanced_lights/make_pbrt_scenes.py" "$OUT/scenes/pbrt_instligh
 for s in inst inst2 moving2 movingN pvinst; do
   echo "pbrt_$s $OUT/scenes/pbrt_instlights/$s.pbrt" >> "$list"
 done
+# Scenes that need more samples for stable statistics: fireflies (a small sun
+# in a smooth coat), or a fast scene whose 64-spp noise floor is too rough.
+sed -i 's|^\(terminator_scene .*\)$|\1 spp=1024|; s|^\(implicit_scene .*\)$|\1 spp=256|; s|^\(pyro_f[0-9] .*\)$|\1 spp=256|; s|^\(volume_scene .*\)$|\1 aovs=stat|' "$list"
+# First hits through media or thin walls (compare_backends.py aovs=stat).
+sed -i 's|^\(mat_pbr--anisotropic_vdf_volume_only .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--soapbubble .*\)$|\1 aovs=stat|; s|^\(mat_standard_surface--input_thin_walled .*\)$|\1 aovs=stat|' "$list"
+# Coverage (alpha) is only recorded without a dome: a no-dome variant of
+# curves_points for the --aovs check.
+cp_scene=$(awk '$1 == "curves_points" {print $2}' "$list")
+if [ -n "$cp_scene" ]; then
+  sed -e '/LightSource "infinite"/d' \
+      -e 's/"bool hdpbrtids" true/"bool hdpbrtids" true "bool hdpbrtalpha" true/' \
+      "$cp_scene" > "$(dirname "$cp_scene")/nodome.pbrt"
+  echo "curves_points_nodome $(dirname "$cp_scene")/nodome.pbrt" >> "$list"
+fi
 echo "$(wc -l < "$list") scenes in $list"

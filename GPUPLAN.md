@@ -37,25 +37,13 @@ name and architecture at startup.
 - ROCm is installed (`/opt/rocm`, core-10.1; HIP 7.16), the kernel is 7.0.0, and `rocminfo`
   shows the gfx1151 (Radeon 8060S). `hipcc --offload-arch=gfx1151` builds and runs a test
   kernel. HIPRT isn't installed.
-- `src/pbrt-v4` is upstream `20e41fd` plus 48 hdPbrt commits (branch `hdpbrt`, mirrored in
-  `hdPbrt/patches/`). New GPU work continues that numbering (patch 49 onward).
-- **None of the hdPbrt patches touch `wavefront/`.** `pbrt --wavefront` (and therefore `--gpu`)
-  currently ignores:
-  - first-hit AOVs (patches 2, 3, 4) and the extra display channels (Z, primId, instanceId, A);
-  - light/shadow linking (9, 31);
-  - emitting-interface termination (14) and the infinite-light pdf fix (32);
-  - the shadow/reflection terminator lift (26), the spectral MIS average over the hero
-    wavelength only (24), the subsurface walk budget (23) and thin-wall pass-through (27):
-    all four live in volpath's own code (`cpu/integrators.cpp`), not in shapes or BSDFs;
-  - pyro emission as a coefficient (35);
-  - surface primvars (43 mesh, 44 shapes, 48 instances): the hit's `HdPbrtPrimvarHit` isn't
-    carried through the work items, so `hdpbrtprimvar` textures return their defaults;
-  - emission textures (46): `HitAreaLightWorkItem` calls `L(p, n, uv, w)` without the hit's
-    primvars, and light samples lose them too;
-  - instanced and moving emitters (47): the hit-aware MIS pdf (`HdPbrtAreaPDF`) and
-    `LightSampleContext::time` exist only in volpath/path. Wavefront builds its light contexts
-    without a time, and calls `areaLight.PDF_Li(ctx, wi)`, which returns 0 for mesh-mode lights.
-  Phase W fixes all of this, on the CPU, before any GPU work.
+- `src/pbrt-v4` is upstream `20e41fd` plus 49 hdPbrt commits (branch `hdpbrt`, mirrored in
+  `hdPbrt/patches/`). New GPU work continues that numbering (patch 50 onward).
+- **Phase W is done (patch 49, 2026-11-28):** `pbrt --wavefront` on the CPU matches volpath on
+  all 76 comparison scenes (color, and first-hit depth/ids/coverage with `--aovs`), and the
+  delegate runs it with the hidden `pbrt:integratorMode` = wavefront (live viewport checked:
+  image, alpha, selection). Volpath images are bit-identical to patch 48. Wavefront is ~3-8x
+  slower than volpath on the CPU (expected; it is built for GPUs).
 - Upstream OptiX has **no motion blur** (`motionOptions.numKeys = 1`; animated shapes and
   animated instances are ignored with a warning). Our motion patches (5, 6, 42) are therefore new
   GPU work in phase H3.
@@ -125,6 +113,9 @@ Build `tests/gpu/compare_backends.py` in phase W and reuse it in every later pha
 
    ID AOVs (primId, instanceId) must match exactly at pixels where both images have a hit. Depth
    must match to 1e-4 relative.
+   Fireflies (rare, very bright samples) are clamped first, at the same level in all three
+   images: 10x the reference's 99.9th percentile per channel (`compare_backends.py --clamp`).
+   Without it, scenes such as a small sun in a mirror fail on firefly counts alone.
 5. Output: a pass/fail table, plus difference images for any failure, in `tests/gpu/out/`.
 
 Reference chain: **volpath → CPU wavefront** (phase W), then **CPU wavefront → HIP**
@@ -193,7 +184,8 @@ W4. **Light and shadow linking (patches 9, 31):**
       aggregate's shadow-ray test (`CPUAggregate::IntersectShadow*`), the same way phase H3 will
       do it in HIPRT.
     - Patch 9 uses `DispatchCPU` with a named lambda over the 9 light types. Device code can't
-      call that, so replace it with `Dispatch`.
+      call that, so replace it with `Dispatch`. (Done: the helpers in `lights.h` are
+      `PBRT_CPU_GPU` with `Dispatch`.)
 
 W5. **Emitting `interface` shapes end paths (patch 14)**, and each infinite light uses its own pdf
     (patch 32). Port both into the wavefront escape and hit handling. Also patch 10's camera
@@ -249,6 +241,12 @@ W15. **Spectral MIS (patch 24):** after `TerminateSecondary`, volpath averages t
 W16. **Subsurface walk (patch 23):** scattering inside a medium flagged `hdpbrtsss` counts
     against its own budget of 256 steps (reset at surfaces), not `maxdepth`, and does no light
     sampling. Port into `wavefront/media.cpp`.
+
+W18. **Depth per ray, not per loop iteration (found by W1):** wavefront's main loop stops
+    scattering (`SampleMediumScattering`) and shading (`EvaluateMaterialsAndBSDFs`) when its
+    loop counter reaches `maxDepth`, but boundary crossings re-queue rays at the same depth.
+    Gate both per work item by `w.depth`, keep looping while rays remain (bounded), and let
+    media rays at the last depth reach the environment and emitters.
 
 W17. **Thin walls (patch 27):** shadow rays continue through `HdPbrtLayeredBxDF`'s straight
     transmission times the lobe weight (`HdPbrtShadowPassThrough`, which evaluates the material
@@ -723,6 +721,28 @@ after exposure is a per-image transform and belongs in post.
 | 2026-11-27 | Plan | Updated | Added L6, realistic lens camera (prescription converter, dispersion, aspherics, internal focus, delegate settings). |
 | 2026-11-27 | Plan | Updated | Added L7, film simulation (layer-exposure sensor, spectral-EXR workflow, negative/print/reversal post tool, OCIO viewport LUTs). |
 | 2026-11-28 | Plan | Updated | pbrt patches 43-48 (surface primvars, coat textures, emission textures, instanced/moving emitters, per-instance primvars) added to section 2, the section 4 scenes, Phase W (W10-W13), the H1 audit and H3.7b. Next free patch number: 49. |
+| 2026-11-28 | W1 | First run | `tests/gpu/collect_scenes.sh` collected 70 scenes (13 USD tests, 2 IR, 8 generated, 42 Typhoon material fixtures, 5 pbrt-only); `compare_backends.py` volpath vs CPU wavefront at 64 spp: **11 pass, 59 fail**. Fixtures 0.80-0.93x (USD lights, W5); instanced emitters ~1.97x (W12); glass/transmission/SSS/thin walls 0.74-0.84x; primvars (W10/W11), linking 2.5x (W4), terminator 0.966x (W14), IR mean 0.994x (W7), implicit_scene borderline noise. Results: `~/dev/pbrt_hydra/gpu_work/compare_w1/`. |
+| 2026-11-28 | W5 | Fixed (local) | Interface emitters end paths, camera-hidden emitters, no distant-light disc for camera rays (`wavefront/intersect.h`, `media.cpp`, `integrator.cpp`): test_scene, motion_scene, camera_motion now pass. |
+| 2026-11-28 | W | Found | **New item W18: wavefront gates scattering and shading by its loop counter, not by each ray's depth.** Crossing an interface or medium boundary re-queues a ray at the same depth but uses a loop iteration, so every boundary crossing costs a bounce (volume in an interface box at maxdepth 1: 0.036x). Also, at the last depth, media rays were dropped (`media.cpp` returned on `w.depth == maxDepth`) and boundary-crossing rays lost. Upstream pbrt behaviour, not an hdPbrt patch. |
+| 2026-11-28 | W18 | Fixed (local) | Scattering and material evaluation gated by each item's depth (`surfscatter.cpp`, `media.cpp`); the loop runs while rays remain (cap maxDepth + 64); media rays at the last depth reach the environment and emitters. volume_scene: cloud 0.83x -> 1.000x at every maxdepth tried (1, 2, 5). |
+| 2026-11-28 | W10-W12 | Fixed (local) | Work items carry the hit's `HdPbrtPrimvarHit` (flat in `workitems.soa`), time and instanced-emitter triangle; `LightSampleContext::time` added to `pbrt.soa` (it was dropped in SOA copies) and set where wavefront builds light contexts; emitter hits use `L(..., &pv)` and `HdPbrtAreaPDF` with hit data. All primvar, displacement, instanced-emitter and pbrt-only scenes pass (15/15; instanced emitters were ~1.97x). |
+| 2026-11-28 | W1 | Rerun | With W5 + W18 (`build/pbrt-w`): **51 pass, 19 fail**; the material fixtures pass except subsurface (3), dispersion sweep 1.47x, soapbubble/thin-walled 0.97x. |
+| 2026-11-28 | W4 | Fixed (local) | Light linking: `LightSampleContext::hdpbrtLinkMask` (also in `pbrt.soa`) carries the previous vertex's collections; surfaces' masks in the material work items; unlinked lights skipped for light samples, escaped rays and emitter hits; shadow rays carry the light's shadow-link bit and walk past non-member surfaces (`TraceTransmittance`). `HdPbrtLit`/`HdPbrtBlocks` moved to `lights.h` (shared with volpath, unchanged there). linking_scene 2.71x -> 1.000x. |
+| 2026-11-28 | W15 | Fixed (local) | `HdPbrtMisAverage` moved to `util/spectrum.h`, used for every r_u/r_l average in wavefront (emission, escaped rays, shadow rays, transmittance, RR). Dispersion sweep 1.47x -> 0.998x. |
+| 2026-11-28 | W | Status | **Uncommitted, in `src/pbrt-v4` and `build/pbrt-dev`:** W4, W5, W10-W12, W15, W18. Still open: W14 terminator, W16 SSS walk (3 fixtures), W17 thin walls (soapbubble, thin-walled), W2/W3 AOVs, W6 pyro, W7 IR mean (0.994x), W9 delegate setting; implicit_scene is borderline noise. Next: finish those, rerun all 70, then the CPU suites before committing (patch 49) and pushing. |
+| 2026-11-28 | W14 | Fixed (local) | Terminator lift in wavefront: `HdPbrtTerminatorWeight` shared (`interaction.h`), the hit's lift in the material/medium work items, applied to shadow rays and BSDF-sampled reflection rays (`surfscatter.cpp`). |
+| 2026-11-28 | W5 | Fixed (local) | Found while checking W14: wavefront collected escaped-ray lights by class (uniform/image/portal infinite lights), so a distant light with an angular size (patch 10, `Type()` Infinite) was never hit by rays: no sun reflections in smooth surfaces. Now by `Type() == LightType::Infinite`, as volpath. terminator_scene sun reflection 0.22x -> 1.000x (4096-spp crop); ir_scene_infrared 0.994x -> 1.000x. |
+| 2026-11-28 | W1 | Harness | Fireflies clamped at 10x the reference's 99.9th percentile in all three images (section 4); scenes.txt takes `spp=N` per scene: terminator_scene 1024 (sun fireflies), implicit_scene 256 (64-spp noise floor too rough; passes at 256). |
+| 2026-11-28 | W17 | Fixed (local) | Thin walls: `HdPbrtLayeredMaterial::HdPbrtThinWall()` (has "transmittance"); `CPUAggregate::hdpbrtThinWalls` routes shadow rays through `TraceTransmittance`, which passes walls with the lobe's weight (`HdPbrtShadowPassThrough`, `intersect.h`); paths sampling the straight lobe keep their depth, previous vertex and r_l / pdf (material work items now carry r_l, prevIntrCtx, specularBounce); a wall at the last depth still lets the path through. soapbubble 0.968x -> 0.996x, input_thin_walled 0.975x -> 0.998x. |
+| 2026-11-28 | W16 | Fixed (local) | Subsurface walk: steps counted per ray (`sssSteps` in ray, medium-sample and medium-scatter items), budget 256, no light sampling, no bounce; each step gets its own sample dimensions; loop cap maxDepth + 64 + 256. Upstream bug fixed on the way: `MediumSampleQueue::Push(RayWorkItem, tMax)` didn't set depth. Three SSS fixtures 0.88-0.97x -> pass. |
+| 2026-11-28 | W6 | Fixed (local) | Pyro fire `LeIsCoefficient` in `wavefront/media.cpp`. Pyro scene frames 1-5 collected (`PYRO_SCENE`): all pass (frame 1 needs 256 spp for a stable mean). |
+| 2026-11-28 | W7 | Fixed (local) | IR mean was the infinite-light list (W5 entry): ir_scene_infrared 1.000x. |
+| 2026-11-28 | W2/W3 | Fixed (local) | First-hit ids: `VisibleSurface` SOA (`pbrt.soa`) lacked `hdpbrtPrimId`/`hdpbrtInstanceId` (dropped, ids -1); material items carry the ids. Wavefront's CPU display streams A, Z, primId, instanceId as volpath. Test hook: `HDPBRT_DUMP_AOVS` writes `<image>.za.pfm` / `.ids.pfm` (`RGBFilm::WriteImage`); `compare_backends.py --aovs` checks ids exact, depth 1e-4, coverage vs noise: ids/depth exact on test, linking, curves, instance primvars; coverage on a no-dome variant 0.7442/0.7442. volume_scene depth behind the cloud differs by design (`aovdepth=off`). The GPU display path is H4.4. |
+| 2026-11-28 | W9 | Done (local) | Hidden delegate setting `pbrt:integratorMode` = `volpath|wavefront` (`--wavefront`, `PbrtSession::Start` extra args). implicit_scene through Hydra: equal means, wavefront run confirmed. |
 | 2026-11-28 | Plan | Updated | Phase W: added W14 (terminator, patch 26; found by W1), W15 (spectral MIS, 24), W16 (SSS walk, 23), W17 (thin walls, 27) and patch 10's camera rules in W5, from an audit of volpath's hdPbrt code. |
 | 2026-11-28 | Plan | Updated | No borrowed cards yet: card-dependent work (section 1b, H3 dGPU run, H4 device tests, S4-S5, L1, L2 dGPU timings) moved to HWPLAN.md. |
 | 2026-11-28 | Phase 0 | Done | Kernel 7.0.0; ROCm in /opt/rocm (core-10.1), HIP 7.16; rocminfo shows gfx1151; hipcc builds and runs a gfx1151 kernel; user in render/video. HIPRT 3.2.0 built, unit tests 24/25 + 15/15 (only CudaEnabled fails). AMD reference: branch hiprt-3.2 (newer than the planned `hip`), diff in docs/amd-hip-port.diff. |
+| 2026-11-28 | W8/W13 | Confirmed | Motion (camera, transform, curved, velocity, deformation, pbrt-only 2-key and N-key emitters), displacement (image, procedural, primvar motion) and every input/coat primvar scene pass with no wavefront changes. |
+| 2026-11-28 | W4 | Done | Link helpers (`HdPbrtLightLinkBit`, `HdPbrtShadowLinkBit`, `HdPbrtLit`, `HdPbrtBlocks`) are `PBRT_CPU_GPU` with `Dispatch` (named lambda), since wavefront kernels call them. Volpath unchanged (integer reads). |
+| 2026-11-28 | Harness | Updated | `--aovs` (first-hit depth exact to 1e-4, ids exact, coverage against the noise floor) via `HDPBRT_DUMP_AOVS`; per-scene `aovs=stat` (only the coverage mean) for first hits through media or thin walls: volume_scene, pbr anisotropic_vdf_volume_only, soapbubble, input_thin_walled. Both integrators overwrite the visible surface when a path passes a thin wall or interface at depth 0, so which surface a pixel reports is random there; wavefront's medium RNG (ray hash, not the stratified sampler) makes its coverage ~2x noisier (0.039 vs 0.019 RMSE between seeds) with no bias (4x4-blurred difference 0.004). collect_scenes.sh adds `curves_points_nodome` (coverage needs no dome) and `spp=256` for the pyro frames. |
+| 2026-11-28 | W | **Done** | Final comparison (`gpu_work/compare_final/`, `build/pbrt-dev`, 64 spp, `--aovs`): **76 pass, 0 fail**. Volpath: bit-identical to patch 48 on test, linking, instanced lights, terminator, volume, primvars, soapbubble, thin-walled, IR, moving2 (volpath keeps its own copy of the terminator weight: the inline shared one changed FP contraction, 1 pixel in gen_primvars). Typhoon materials 34/8/0 (identical to run47), usdlux 326/328, linking 2/2/1. Live viewport in wavefront mode: image, no-dome alpha, 7/7 picks. Committed as pbrt patch 49. Next: H1. |

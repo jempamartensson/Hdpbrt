@@ -889,7 +889,15 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     int threads = GetSetting<int>(HdPbrtSettingsTokens->threads, 0);
     if (threads <= 0)
         threads = std::max(1, (int)std::thread::hardware_concurrency() - 2);
-    return _session.Start(_PbrtExecutable(), sceneFile, pfm, log, width, height, threads);
+    // Hidden setting (GPUPLAN W9): "wavefront" runs pbrt's wavefront
+    // integrator on the CPU (the GPU path's integrator), to test it.
+    std::vector<std::string> extra;
+    // HDPBRT_INTEGRATOR_MODE is the default when the setting isn't given (tests).
+    if (GetSetting<std::string>(HdPbrtSettingsTokens->integratorMode,
+                                TfGetenv("HDPBRT_INTEGRATOR_MODE", "volpath")) == "wavefront")
+        extra.push_back("--wavefront");
+    return _session.Start(_PbrtExecutable(), sceneFile, pfm, log, width, height, threads,
+                          extra);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

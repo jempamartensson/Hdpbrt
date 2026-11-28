@@ -69,7 +69,8 @@ double PbrtSession::ElapsedSeconds() const
 
 bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile,
                         const std::string &outputPfm, const std::string &logFile,
-                        int width, int height, int nThreads)
+                        int width, int height, int nThreads,
+                        const std::vector<std::string> &extraArgs)
 {
     Stop();
     if (_listenFd < 0)
@@ -100,6 +101,8 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
         args.push_back("--nthreads");
         args.push_back(threads);
     }
+    for (const std::string &a : extraArgs)
+        args.push_back(a);
     args.push_back(sceneFile);
     std::vector<char *> argv;
     for (auto &a : args)

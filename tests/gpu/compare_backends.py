@@ -4,7 +4,12 @@
 #   python3 tests/gpu/compare_backends.py SCENES.txt OUTDIR [--ref volpath] [--test wavefront]
 #       [--pbrt PATH] [--pbrt-test PATH] [--spp N] [--filter REGEX] [--force]
 #
-# SCENES.txt: "name path" per line (collect_scenes.sh). Backends: volpath
+# SCENES.txt: "name path [spp=N] [aovs=stat]" per line (collect_scenes.sh);
+# spp=N overrides --spp for that scene (scenes whose fireflies need more
+# samples); aovs=stat checks only the --aovs coverage mean: the first hit is
+# random there (camera rays through participating media or straight through
+# thin walls, decided from different random streams; wavefront's medium RNG
+# is a ray hash, not the stratified sampler, so its coverage is ~2x noisier). Backends: volpath
 # (pbrt), wavefront (pbrt --wavefront), gpu (pbrt --gpu; --pbrt-test names the
 # GPU binary). Each scene is rendered with the reference backend at seeds 0 and
 # 1 (their RMSE is the noise floor) and with the test backend at seed 2.
@@ -13,6 +18,15 @@
 # Images are cached in OUTDIR/<backend>/<name>.s<seed>.pfm (--force
 # re-renders); failures get OUTDIR/diff/<name>.pfm (|test - ref|). Writes
 # OUTDIR/results.txt and prints the table.
+# Fireflies (rare, very bright samples, e.g. a small sun seen in a mirror) make
+# RMSE and means depend on how many land in each image: values above --clamp (10) x
+# the reference's 99.9th percentile (per channel) are clamped in all three
+# images before the statistics (--clamp 0 turns this off).
+# --aovs: also compare the first-hit channels pbrt writes with HDPBRT_DUMP_AOVS
+# (<image>.za.pfm: depth, coverage; <image>.ids.pfm: primId, instanceId) for
+# scenes whose film records them. The test backend is rendered at seed 0 too,
+# so camera samples match: ids must be equal and depth within 1e-4 relative
+# where both have a hit; coverage passes like a color channel (noise floor).
 import argparse, os, re, subprocess, sys, time
 import numpy as np
 
@@ -27,6 +41,8 @@ ap.add_argument('--spp', type=int, default=64)
 ap.add_argument('--filter', default=None)
 ap.add_argument('--force', action='store_true')
 ap.add_argument('--timeout', type=int, default=1800)
+ap.add_argument('--clamp', type=float, default=10.0)
+ap.add_argument('--aovs', action='store_true')
 args = ap.parse_args()
 # pbrt runs in each scene's directory (relative asset paths): make our paths absolute.
 args.outdir = os.path.abspath(args.outdir)
@@ -55,17 +71,20 @@ def write_pfm(path, a):
         f.write(a.tobytes())
 
 
-def render(backend, name, scene, seed):
+def render(backend, name, scene, seed, spp):
     out = os.path.join(args.outdir, backend, '%s.s%d.pfm' % (name, seed))
     if os.path.exists(out) and not args.force:
         return out, 0.0
     os.makedirs(os.path.dirname(out), exist_ok=True)
     exe = args.pbrt_test if (backend == args.test and args.pbrt_test) else args.pbrt
-    cmd = [exe, '--quiet', '--spp', str(args.spp), '--seed', str(seed), '--outfile', out] + \
+    cmd = [exe, '--quiet', '--spp', str(spp), '--seed', str(seed), '--outfile', out] + \
         FLAGS[backend] + [scene]
     t = time.time()
+    env = dict(os.environ)
+    if args.aovs:
+        env['HDPBRT_DUMP_AOVS'] = '1'
     r = subprocess.run(cmd, cwd=os.path.dirname(scene), capture_output=True, text=True,
-                       timeout=args.timeout)
+                       timeout=args.timeout, env=env)
     dt = time.time() - t
     if r.returncode != 0 or not os.path.exists(out):
         with open(out + '.log', 'w') as f:
@@ -76,16 +95,23 @@ def render(backend, name, scene, seed):
 
 scenes = []
 for line in open(args.scenes):
-    parts = line.split(None, 1)
-    if len(parts) == 2 and (not args.filter or re.search(args.filter, parts[0])):
-        scenes.append((parts[0], parts[1].strip()))
+    parts = line.split()
+    if len(parts) >= 2 and (not args.filter or re.search(args.filter, parts[0])):
+        spp = args.spp
+        aovstat = False
+        for opt in parts[2:]:
+            if opt.startswith('spp='):
+                spp = int(opt[4:])
+            elif opt == 'aovs=stat':
+                aovstat = True
+        scenes.append((parts[0], parts[1], spp, aovstat))
 
 os.makedirs(args.outdir, exist_ok=True)
 rows = []
-for name, scene in scenes:
-    r0, t0 = render(args.ref, name, scene, 0)
-    r1, _ = render(args.ref, name, scene, 1)
-    tt, t2 = render(args.test, name, scene, 2)
+for name, scene, spp, aovstat in scenes:
+    r0, t0 = render(args.ref, name, scene, 0, spp)
+    r1, _ = render(args.ref, name, scene, 1, spp)
+    tt, t2 = render(args.test, name, scene, 2, spp)
     if not (r0 and r1 and tt):
         failed = [b for b, p in ((args.ref, r0), (args.ref + ' s1', r1), (args.test, tt)) if not p]
         rows.append((name, 'ERROR', 'render failed: ' + ', '.join(failed)))
@@ -96,6 +122,11 @@ for name, scene in scenes:
         rows.append((name, 'ERROR', 'size %s vs %s' % (a.shape, t.shape)))
         continue
     nch = a.shape[2]
+    if args.clamp > 0:
+        for c in range(nch):
+            hi = args.clamp * max(np.percentile(a[..., c], 99.9), 1e-6)
+            for img in (a, b, t):
+                np.minimum(img[..., c], hi, out=img[..., c])
     floor = [np.sqrt(((a[..., c] - b[..., c]) ** 2).mean()) for c in range(nch)]
     rmse = [np.sqrt(((t[..., c] - a[..., c]) ** 2).mean()) for c in range(nch)]
     ma, mt = a.mean(), t.mean()
@@ -109,6 +140,34 @@ for name, scene in scenes:
     detail = 'mean %s/%s %.4f  rmse/floor %s  (%.1fs vs %.1fs)' % (
         args.test, args.ref, mt / ma if ma else float('nan'),
         ' '.join('%.2f' % x for x in ratio), t2, t0)
+    if args.aovs and os.path.exists(r0 + '.za.pfm'):
+        t0p, _ = render(args.test, name, scene, 0, spp)
+        if t0p and os.path.exists(t0p + '.za.pfm'):
+            za0, zb, zt = read_pfm(r0 + '.za.pfm'), read_pfm(r1 + '.za.pfm'), read_pfm(t0p + '.za.pfm')
+            i0, it = read_pfm(r0 + '.ids.pfm'), read_pfm(t0p + '.ids.pfm')
+            both = np.isfinite(za0[..., 0]) & np.isfinite(zt[..., 0]) & (za0[..., 0] < 1e30) & \
+                (zt[..., 0] < 1e30)
+            hit_diff = int((np.isfinite(za0[..., 0]) & (za0[..., 0] < 1e30)).sum() -
+                           (np.isfinite(zt[..., 0]) & (zt[..., 0] < 1e30)).sum())
+            id_bad = int((both & ((i0[..., 0] != it[..., 0]) | (i0[..., 1] != it[..., 1]))).sum())
+            with np.errstate(invalid='ignore', divide='ignore'):
+                zrel = np.abs(zt[..., 0] - za0[..., 0]) / np.maximum(np.abs(za0[..., 0]), 1e-6)
+            z_bad = int((both & (zrel > 1e-4)).sum())
+            if aovstat:
+                z_bad = hit_diff = id_bad = 0
+            af = np.sqrt(((za0[..., 1] - zb[..., 1]) ** 2).mean())
+            ae = np.sqrt(((zt[..., 1] - za0[..., 1]) ** 2).mean())
+            ma, mt2 = za0[..., 1].mean(), zt[..., 1].mean()
+            a_ok = (aovstat or ae <= 1.25 * af or ae < 1e-6) and \
+                abs(mt2 - ma) <= max(0.005 * ma, 1e-4)
+            aov_ok = id_bad == 0 and z_bad == 0 and hit_diff == 0 and a_ok
+            detail += '  aovs: ids bad %d, depth bad %d, hit pixels %+d, alpha %.4f/%.4f %s' % (
+                id_bad, z_bad, hit_diff, mt2, ma, 'ok' if a_ok else 'BAD')
+            if not aov_ok:
+                ok = False
+                rows.append((name, 'FAIL', detail))
+                print('%-46s FAIL  %s' % (name, detail), flush=True)
+                continue
     rows.append((name, 'pass' if ok else 'FAIL', detail))
     print('%-46s %-5s %s' % (name, 'pass' if ok else 'FAIL', detail), flush=True)
 
