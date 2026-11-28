@@ -44,6 +44,9 @@ name and architecture at startup.
   - first-hit AOVs (patches 2, 3, 4) and the extra display channels (Z, primId, instanceId, A);
   - light/shadow linking (9, 31);
   - emitting-interface termination (14) and the infinite-light pdf fix (32);
+  - the shadow/reflection terminator lift (26), the spectral MIS average over the hero
+    wavelength only (24), the subsurface walk budget (23) and thin-wall pass-through (27):
+    all four live in volpath's own code (`cpu/integrators.cpp`), not in shapes or BSDFs;
   - pyro emission as a coefficient (35);
   - surface primvars (43 mesh, 44 shapes, 48 instances): the hit's `HdPbrtPrimvarHit` isn't
     carried through the work items, so `hdpbrtprimvar` textures return their defaults;
@@ -193,7 +196,9 @@ W4. **Light and shadow linking (patches 9, 31):**
       call that, so replace it with `Dispatch`.
 
 W5. **Emitting `interface` shapes end paths (patch 14)**, and each infinite light uses its own pdf
-    (patch 32). Port both into the wavefront escape and hit handling.
+    (patch 32). Port both into the wavefront escape and hit handling. Also patch 10's camera
+    rules there: emitters with `hdpbrtcamera` false are invisible to camera rays, and camera
+    rays don't see a distant light's disc.
 
 W6. **Pyro fire emission (patch 35):** when `MediumProperties::LeIsCoefficient` is set, add Le
     directly instead of sigma_a × Le in `wavefront/media.cpp`.
@@ -229,6 +234,28 @@ W12. **Instanced and moving emitters (patch 47):**
 
 W13. **Coat textures (patch 45)** live entirely in the material, so they should already work;
     confirm with `make_inputs_scene.py` in wavefront mode.
+
+W14. **Shadow/reflection terminator (patch 26):** shadow rays and BSDF-sampled reflection rays
+    start from the hit point lifted onto the smooth surface (`HdPbrtTerminatorWeight`,
+    `HdPbrtLifted` in `cpu/integrators.cpp`), using `SurfaceInteraction::hdpbrtShadowLift`.
+    Carry the lift in the wavefront work items and apply it where `surfscatter.cpp` spawns
+    shadow and indirect rays. Found by W1 (terminator_scene 0.966x).
+
+W15. **Spectral MIS (patch 24):** after `TerminateSecondary`, volpath averages the rescaled path
+    probabilities over the hero wavelength only (`HdPbrtMisAverage`). Apply the same average
+    wherever wavefront divides by `r_u`/`r_l` averages (surface emission, escaped rays,
+    light samples, media).
+
+W16. **Subsurface walk (patch 23):** scattering inside a medium flagged `hdpbrtsss` counts
+    against its own budget of 256 steps (reset at surfaces), not `maxdepth`, and does no light
+    sampling. Port into `wavefront/media.cpp`.
+
+W17. **Thin walls (patch 27):** shadow rays continue through `HdPbrtLayeredBxDF`'s straight
+    transmission times the lobe weight (`HdPbrtShadowPassThrough`, which evaluates the material
+    at the shadow hit), and a path that samples it doesn't count a bounce and keeps the
+    previous vertex for light MIS. In wavefront the shadow-ray test is the aggregate's
+    (`IntersectShadow`), so this needs a transmittance-style shadow query for those surfaces,
+    the same mechanism H3.4 will need in HIPRT.
 
 **Done when:** every test scene passes volpath against CPU wavefront (section 4), and the
 live-viewport test in Houdini works in wavefront mode with depth, selection and alpha.
@@ -696,5 +723,6 @@ after exposure is a per-image transform and belongs in post.
 | 2026-11-27 | Plan | Updated | Added L6, realistic lens camera (prescription converter, dispersion, aspherics, internal focus, delegate settings). |
 | 2026-11-27 | Plan | Updated | Added L7, film simulation (layer-exposure sensor, spectral-EXR workflow, negative/print/reversal post tool, OCIO viewport LUTs). |
 | 2026-11-28 | Plan | Updated | pbrt patches 43-48 (surface primvars, coat textures, emission textures, instanced/moving emitters, per-instance primvars) added to section 2, the section 4 scenes, Phase W (W10-W13), the H1 audit and H3.7b. Next free patch number: 49. |
+| 2026-11-28 | Plan | Updated | Phase W: added W14 (terminator, patch 26; found by W1), W15 (spectral MIS, 24), W16 (SSS walk, 23), W17 (thin walls, 27) and patch 10's camera rules in W5, from an audit of volpath's hdPbrt code. |
 | 2026-11-28 | Plan | Updated | No borrowed cards yet: card-dependent work (section 1b, H3 dGPU run, H4 device tests, S4-S5, L1, L2 dGPU timings) moved to HWPLAN.md. |
 | 2026-11-28 | Phase 0 | Done | Kernel 7.0.0; ROCm in /opt/rocm (core-10.1), HIP 7.16; rocminfo shows gfx1151; hipcc builds and runs a gfx1151 kernel; user in render/video. HIPRT 3.2.0 built, unit tests 24/25 + 15/15 (only CudaEnabled fails). AMD reference: branch hiprt-3.2 (newer than the planned `hip`), diff in docs/amd-hip-port.diff. |

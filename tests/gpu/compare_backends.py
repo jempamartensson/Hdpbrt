@@ -28,6 +28,12 @@ ap.add_argument('--filter', default=None)
 ap.add_argument('--force', action='store_true')
 ap.add_argument('--timeout', type=int, default=1800)
 args = ap.parse_args()
+# pbrt runs in each scene's directory (relative asset paths): make our paths absolute.
+args.outdir = os.path.abspath(args.outdir)
+for k in ('pbrt', 'pbrt_test'):
+    v = getattr(args, k)
+    if v and os.sep in v:
+        setattr(args, k, os.path.abspath(v))
 
 FLAGS = {'volpath': [], 'wavefront': ['--wavefront'], 'gpu': ['--gpu']}
 
