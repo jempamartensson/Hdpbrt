@@ -300,6 +300,12 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    triangles (pbrt's Intersect confirms the candidate; rejected candidates fall back to pbrt's BVH;
    `HDPBRT_HIPRT_TRIANGLES=0` off), `PBRT_HIP_LAUNCH_BOUND` 256 (fewer spills), 2M work items per
    pass on HIP (`HDPBRT_WAVEFRONT_BATCH`), HIPRT builds from the cache dir (Orochi's `./cache/`).
+55. SYCL backend layer and software GPU textures (GPUPLAN S2/S3): `PBRT_GPU_BACKEND=SYCL`
+   (DPC++, `PBRT_SYCL_TARGETS` default native_cpu; backend kernels only, wavefront needs S2b),
+   device globals via `PBRT_GPU_GLOBAL(_DEF)`/`PBRT_GPU_CONSTANT(_DEF)`; GPU `imagemap` uses the
+   CPU image textures (MIPMap in managed memory) on every backend, `HDPBRT_GPU_TEXTURES=hardware`
+   for CUDA/HIP texture objects. SYCL tests run on the CPU device only (a gfx1151 SYCL run hung
+   the iGPU and the desktop, 2026-11-29).
 
 ## Done in the 2026-11-22 session
 

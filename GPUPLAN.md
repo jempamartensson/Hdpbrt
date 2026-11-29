@@ -473,6 +473,8 @@ Intel Arc card: they're in `HWPLAN.md` (B).
   `PBRT_CPU_GPU`-clean so it runs on every GPU backend unchanged.
 - L7. **Film simulation.** Details below. The renderer part builds on patch 37's raw-sensor mode.
   Everything after exposure is post-processing, so it doesn't depend on the GPU work.
+- L8. **Reference camera: Canon EOS 5D Mark II.** Details below. Named and tabulated camera
+  sensors with raw output, plus the raw-comparison test that validates the whole spectral chain.
 - L5. **Gaussian splats (3DGS).** Details below. A CPU version can start at any time; the GPU
   version needs H3, because it uses the same custom-primitive and filter machinery.
 
@@ -691,6 +693,57 @@ after exposure is a per-image transform and belongs in post.
 
 ---
 
+### L8. Reference camera: Canon EOS 5D Mark II (decided 2026-11-29)
+
+Jens chose the 5D Mark II as hdPbrt's calibration camera: cheap used, 14-bit raw, and measured
+independently several times, which gives an error bar on any single measurement.
+
+**Published curves:**
+- **Built into our pbrt:** `canon_eos_5d_mkii_r/g/b` in `util/spectrum.cpp`, contributed by Wētā
+  (PhysLight, Langlands and Fascione, Apache-2.0). 380–720 nm at 10 nm. Usable today as
+  `Film "rgb" "string sensor" "canon_eos_5d_mkii"`.
+- **EPFL IVRL (camSPECS, 56 filters, 380–1100 nm):** unmodified 5D Mark II with two lenses, and a
+  hot-mirror-removed (IR-converted) 5D Mark II with no filter and with several IR filters. CSV
+  downloads. Check the licence before copying them into the repo.
+- **Kawakami et al. and Jiang et al.:** research ground-truth sets that include the 5D Mark II.
+- **Jens's own:** the spectral rig (`~/dev/spectral_rig`) measures this camera first; see its
+  PLAN.md P6.
+
+**L8.1 Named sensors in the delegate.** `pbrt:sensor` gets pbrt's named camera sensors as menu
+entries (`canon_eos_5d_mkii`, …) next to `cie1931` and `bands`. Pass the name through to
+`Film "rgb" "string sensor"`. Add it to the camera `.ds` and to Blender.
+
+**L8.2 Tabulated sensor plus raw output.**
+- `"string sensor" "hdpbrttable"` with `"string hdpbrtsensorfile"`, a CSV (`wavelength_nm,r,g,b`)
+  in the format the spectral rig exports.
+- `"bool hdpbrtrawsensor"` for named and tabulated sensors: skip the XYZ fit and write
+  camera-native RGB, as `hdpbrtbands` does (patch 37).
+- Wavelength sampling: proportional to the sum of the three curves, through the existing
+  `HdPbrtSamplesRange` / `SampleWavelengths` hook.
+- This is one patch serving L8, the spectral rig's exports and L7.2's film sensor.
+
+**L8.3 Absolute exposure.** One constant per camera, k = raw DN per rendered unit at a given ISO,
+shutter and f-stop. Find it from a grey card at a known luminance (the dodecahedron's 18 % grey
+works) and store it in the sensor file's header. Then a render predicts raw digital numbers, not
+just ratios.
+
+**L8.4 Raw-comparison test (validation of the whole chain).**
+1. Shoot a ColorChecker or the calibration dodecahedron in raw, under a light with a known
+   spectrum (halogen at a measured CCT, or a measured daylight spectrum).
+2. Decode with rawpy: black level subtracted, no white balance, half-size, linear.
+3. Render the same scene in hdPbrt with `canon_eos_5d_mkii` (raw output), the measured chip
+   spectra and the light spectrum.
+4. Compare per patch and channel.
+
+**Done when:**
+- After the single exposure constant, the grey patches match within 3 % per channel and the colour
+  patches within 5 %.
+- Results are recorded in the validation matrix (`docs/VALIDATION.md` once it exists), including
+  the comparison between Wētā's, EPFL's and the rig's curves.
+
+Later: an IR-converted 5D Mark II (EPFL's data as a starting point) as the IR reference for the band
+sensors.
+
 ## 5. Open questions (ask Jens when the phase is reached)
 
 1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box
@@ -762,3 +815,7 @@ after exposure is a per-image transform and belongs in post.
 | 2026-11-29 | H5 | Done (local, pbrt patch 54) | Profile (`--stats` kernel times; `rocprofv3` is installed, not needed so far): tracing took 58-69% of GPU kernel time (closest + transmittance shadow walks), `hdpbrtlayered` shading 21% (test_scene). (1) **Hardware HIPRT triangles** for static, alpha-free top-level triangles (H3.1 as planned): the hardware picks the closest candidate, pbrt's `Intersect` on it makes the hit; when pbrt's watertight test rejects the candidate (ray along a shared edge) the ray falls back to pbrt's BVH on the GPU (without it 38 fixtures lost coverage at edges); shadow any-hits are confirmed the same way. Trace 2x faster on triangle scenes (glass 2.5 -> 1.2 s, displacement 3.8 -> 1.9 s); `HDPBRT_HIPRT_TRIANGLES=0` turns it off. (2) **Launch bound** 256 (`PBRT_HIP_LAUNCH_BOUND`, `__launch_bounds__` + block size cap): at 1024 every big kernel sat at 192 VGPRs with 100-960 spilled and 7-12 KB scratch per lane (`-Rpass-analysis=kernel-resource-usage` at the device link); 256 cuts kernel time 10-22% (test 8.4 -> 6.6 s, volume 12.6 -> 10.6 s), 128 no better. (3) **Batch** 2M work items per pass on HIP (1080p in one pass: 6-9% faster than 1M; 4M same); `HDPBRT_WAVEFRONT_BATCH` overrides. (4) HIPRT's BVH build runs from the kernel cache directory: Orochi hard-codes `./cache/` and wrote into the user's working directory. Not done: material sorting in the shading queues (each material already has its own kernel; no divergence measurement yet), splitting `hdpbrtlayered`. Section 4: 76/76 (`compare_h5b.log`). |
 | 2026-11-29 | H5 | Times | 256 spp wall, volpath / CPU wavefront / GPU: test 14.1 / 57.8 / 14.7 s, volume 15.2 / 121.7 / 22.1, curves 5.6 / 45.6 / 7.4, displacement 15.7 / 51.4 / 15.0, 100 instanced lights 7.0 / 30.6 / 7.2, glass 3.1 / 12.4 / 9.7, subsurface 7.4 / 85.4 / 115.0, pyro 4.3 / 8.7 / 6.7 (also in BUILD_NOTES). The iGPU about ties the 16-core CPU's volpath. **Next performance items:** subsurface (the W16 walk keeps few rays alive for ~320 passes; each pass launches every stage kernel: skip empty stages on the host, or run the walk to completion in one kernel), glass/deep specular paths, material sorting, splitting `hdpbrtlayered`. |
 | 2026-11-29 | H6 | **Done** | `tests/gpu/run_all.sh`: builds `build/pbrt` and `build/pbrt-hip` (-j8, 64G cap), runs the GPU self-test, collects scenes if `gpu_work/scenes.txt` is missing, then volpath vs CPU wavefront and CPU wavefront vs `pbrt-hip --gpu` into one directory (the wavefront renders are shared); report.txt, exit 0 on pass. First full run: self-test exact, **76/76 and 76/76** (`gpu_work/run_20261129-0047`). Self-hosted GitHub runner not set up (needs Jens's go-ahead). |
+| 2026-11-29 | Plan | Updated | Added L8, reference camera Canon EOS 5D Mark II (named/tabulated sensors, raw output, exposure constant, raw-comparison test). |
+| 2026-11-29 | S1 | Done | DPC++ v7.2.0 built from source (`src/dpcpp-src` -> `build/dpcpp/install`, user-level) with the native CPU, HIP, Level Zero and OpenCL adapters; `sycl-ls` with `ONEAPI_DEVICE_SELECTOR=native_cpu:cpu` shows `SYCL Native CPU`. Embree 4.5.0 SYCL release (sha256-checked tarball in `src/dl-embree`) unpacked in `src/embree-sycl`; not linked yet (its GPU path needs an Intel card: S4, HWPLAN.md B). |
+| 2026-11-29 | S2 | Done (local) | `-DPBRT_GPU_BACKEND=SYCL` (`PBRT_SYCL_TARGETS`, default `native_cpu`; `PBRT_SYCL_OPTIONS`), all of pbrt_lib compiled with `-fsycl`. Backend layer (`gpu/backend.{h,cpp}`, `gpu/sycl_compat.h`): one in-order queue, USM shared allocations for managed memory, `GPUParallelFor` as `parallel_for` with the device's work-group size (`PBRT_SYCL_WORK_GROUP`), atomics through `sycl::atomic_ref`, sub-group size from the device. Device globals: `PBRT_GPU_GLOBAL(_DEF)` / `PBRT_GPU_CONSTANT(_DEF)` (`__device__`/`__constant__` on CUDA/HIP, image-scope `device_global` on SYCL); colour spaces, spectra, options, log level, mesh lists use them. **Check:** `build/pbrt-sycl` on the SYCL CPU device: `GPUBackend.SelfTest` (fill 1M exact, int/float/double atomics exact) and the MIPMap/Image tests (25) pass. **Not done (S2b):** wavefront kernels under SYCL: SYCL forbids recursion in device code (nested textures through `Dispatch`, curve intersection, `ErfInv`, motion bounds), so SYCL builds compile the backend's kernels only and `--gpu` exits with a message; it can't render before S4's Embree aggregate anyway. **Incident:** a `build/pbrt-sycl-amd` test (`PBRT_SYCL_TARGETS=amd_gpu_gfx1151`, beyond this plan) hung the iGPU at 09:45 (gfx ring timeout, MES reset failed, two mode-2 resets) and took the desktop with it: SYCL runs stay on the CPU device here. Found by section 4: an S2 change made `hdpbrtTablesGPU` a `const void *` device global; HIP then reported "invalid device symbol" (48/76 GPU renders failed): CUDA/HIP keep the typed pointer, SYCL the `void *`. |
+| 2026-11-29 | S3 | Done (local) | GPU runs filter image textures in software: `imagemap` creates the CPU `SpectrumImageTexture`/`FloatImageTexture` (pbrt's `MIPMap`, pyramid in the scene allocator = managed memory) on every backend; `MIPMap::Filter`/`Bilerp`/`EWA`/`Texel` are `PBRT_CPU_GPU`, `mipmap.cpp` is GPU-compiled. `HDPBRT_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects; SYCL has none. **Section 4** (`gpu_work/run_s3`, 64 spp, `--aovs`): volpath vs CPU wavefront **76/76**, CPU wavefront vs `pbrt-hip --gpu` **76/76**, no GPU faults. |

@@ -290,6 +290,27 @@ systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pb
 | pyro_f3 | 4.3 s | 8.7 s | 6.7 s |
 
 
+## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
+
+Backend layer only: SYCL builds compile the backend's kernels, not the wavefront
+integrator (S2b), and need Embree's GPU aggregate (S4, Intel card) to render. DPC++ v7.2.0 is
+built from source into `build/dpcpp/install` (no sudo):
+
+    cmake -S src/pbrt-v4 -B build/pbrt-sycl -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DCMAKE_C_COMPILER=$PWD/build/dpcpp/install/bin/clang \
+      -DCMAKE_CXX_COMPILER=$PWD/build/dpcpp/install/bin/clang++ \
+      -DPBRT_GPU_BACKEND=SYCL -DPBRT_SYCL_TARGETS=native_cpu
+    ninja -C build/pbrt-sycl -j8 pbrt_exe pbrt_test
+
+Tests run on the SYCL CPU device only (an `amd_gpu_gfx1151` build hung the iGPU and the desktop
+with it):
+
+    LD_LIBRARY_PATH=$PWD/build/dpcpp/install/lib ONEAPI_DEVICE_SELECTOR=native_cpu:cpu \
+      build/pbrt-sycl/pbrt_test --test-filter 'GPUBackend*'
+
+GPU image textures are filtered in software on every backend (S3, pbrt's MIPMap in managed
+memory); `HDPBRT_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects.
+
 ## Tests (test/)
 
 - `tests/typhoon/run_usdlux.sh`: Typhoon's usdlux regression suite (328 frames of every
