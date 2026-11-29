@@ -359,6 +359,51 @@ colour). Focus tables: identical to the plain lens at the table's far entry; at 
 changes (breathing). Exposure normalization: film centre 0.99 / 1.00 of a perspective camera at
 f/2 / f/8. CPU wavefront = GPU (0.09% on the spot test, otherwise 1e-5).
 
+## Film simulation (GPUPLAN L7)
+
+pbrt: `"string sensor" "hdpbrtfilm"` with `"float hdpbrtfilmsensitivity" [lambda r g b ...]`
+(linear layer sensitivities) and `"float hdpbrtfilmilluminant"` (CCT; < 4000 K blackbody, else
+daylight): each layer is scaled so the reference illuminant at 1 nit reads 1, so 18% grey at
+the right exposure is 0.18 in every layer; raw layer exposures out (identity matrix),
+wavelengths uniform over the layers' support. The delegate writes these from the stock JSON
+(camera `pbrt:sensor film`, `pbrt:filmStock`, `pbrt:filmExposure` -> `iso`), parsed with
+`pxr/base/js`.
+
+`tools/filmsim/filmsim.py` (numpy): halation and MTF at exposure level -> characteristic
+curves -> grain (density-dependent, 30% correlated, seeded by --frame) -> a 64^3 LUT over layer
+densities: dyes -> spectral transmittance -> negative: 3200 K printer lamp -> print stock
+(printer lights balanced so 18% grey prints at the print's mid; --printer-lights offsets in
+0.025 log E points) -> print dyes -> 6000 K projector (synthetic stocks; real ones: below); reversal: its viewing light ->
+CIE 1931 -> ACEScg with the developed base as white. Input: the layer EXR/PFM, or
+`--spectral` pbrt spectral-film EXR (bands / CIE_Y_integral x bucket width, integrated against
+the stock). `make_ocio.py` bakes curves+LUT into .cube files (input log2(E/0.18) in [-8, 8])
+and an OCIO v2 config (views "Film / <stock>", sRGB display). `plot_stock.py` for checking data.
+
+Checks (`tools/filmsim/test_filmsim.py`, synthetic stocks): grey ramp densities = curves; 18%
+grey at the mid log H; print-layer densities equal for greys -3..+3 stops (0.038 spread);
+reversal densities equal and falling; D-min is display white (Y 1.001); 3200 K reads 1,1,1 on
+the tungsten stock, daylight reads 0.64/1.10/2.32; 4K frame in 6 s. Spectral round trip
+(test_scene, 47 bands): in-post layers = in-render within 0.2% (mean), 0.3% (4x4 blocks). OCIO
+view = filmsim (no spatial effects) within 0.0007 mean (OCIO 2.5, config validates). Delegate:
+film line, +1 stop = 2.000x. Section 4 collects `gen_film_scene` (tests/film/make_film_scene.py).
+Real stocks (Jens 2026-11-29: spektrafilm data from a local download, not shipped):
+`tools/filmsim/import_spektrafilm.py` converts its 28 profiles (Vision3 50D/250D/200T/500T, 2383,
+2393, Portra, Ektar, Ektachrome, Fuji, ...) into a directory outside hdPbrt (`../film-stocks`;
+`HDPBRT_FILM_DIR`). Conventions: log exposure 0 = 0.184 grey (mid_grey_log_exposure =
+log10(0.18/0.184)), density curves above D-min, illuminants T -> CIE A, D5x -> CIE daylight
+(pbrt's formula, CIE tables from pbrt in tools/filmsim/cie_data.py), print lamp TH-KG3 from its
+KG3 data. Printing follows spektrafilm's colour enlarger: dichroic C/M/Y filters (its analytic
+erf model), exposure normalized by the geometric mean of the mid-grey print exposure, magenta and
+yellow solved so mid grey projects neutral (spektrafilm's table is for its fuller develop model
+with couplers; used as the start), plus a printer UV filter edge (`--printer-uv-cut`, 410 nm,
+an assumption: without it violet/UV, which 2383's layers see and real printers block, halves
+the blue printing contrast and greys go 18-100% off). Vision3 -> 2383 greys: mid < 0.2% chroma,
+-1..+3 stops <= 6.7%, -2/-3 stops (0.4-2% of white) 12-21% (test_filmsim.py with HDPBRT_FILM_DIR).
+Not done: spektrafilm's coupler/interlayer develop model (GPL code: would be a reimplementation),
+MTF/grain/halation from data (defaults), EXR metadata from the delegate (Hydra AOVs carry
+none; pass --stock), importance sampling of wavelengths by sensitivity, scan path (ADX/Cineon),
+B&W and infrared (Aerochrome) stocks, gate weave/flicker.
+
 ## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
 
 Backend layer only: SYCL builds compile the backend's kernels, not the wavefront

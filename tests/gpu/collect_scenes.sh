@@ -59,8 +59,9 @@ $HYTHON "$tests/displacement/make_primvar_motion_scene.py" "$gen" > /dev/null 2>
 $HYTHON "$tests/splats/make_splat_scene.py" "$gen/splat_scene.usda" > /dev/null    # L5
 $HYTHON "$tests/splats/make_splat_scene.py" "$gen/splats_only.usda" --splats-only > /dev/null
 $HYTHON "$tests/lens/make_lens_scene.py" "$gen/lens_singlet.usda" "$tests/lens/test_singlet.ext.dat" 4 pentagon > /dev/null  # L6
+$HYTHON "$tests/film/make_film_scene.py" "$gen/film_scene.usda" > /dev/null  # L7
 for s in primvars curves_points inputs_pv instance_primvars instanced_lights_100 displacement \
-         procedural primvar_motion splat_scene splats_only lens_singlet; do
+         procedural primvar_motion splat_scene splats_only lens_singlet film_scene; do
   [ -f "$gen/$s.usda" ] && collect "gen_$s" "$gen/$s.usda" rs || echo "not generated: $s"
 done
 

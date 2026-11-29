@@ -158,11 +158,12 @@ struct HdPbrtLens {
     // GPUPLAN L6.5: camera pbrt:lensFile -> pbrt's realistic camera.
     std::string lensFile, aperture;
     float fStop = 0.f, focalLengthMm = 0.f, filmDiagonalMm = 0.f;
+    float filmExposure = 0.f;  // L7.5: stops, multiplies the camera exposure
     bool operator==(HdPbrtLens const &o) const {
         return lensRadius == o.lensRadius && focusDistance == o.focusDistance &&
                sensor == o.sensor && lensFile == o.lensFile && aperture == o.aperture &&
                fStop == o.fStop && focalLengthMm == o.focalLengthMm &&
-               filmDiagonalMm == o.filmDiagonalMm;
+               filmDiagonalMm == o.filmDiagonalMm && filmExposure == o.filmExposure;
     }
     bool operator!=(HdPbrtLens const &o) const { return !(*this == o); }
 };
@@ -637,12 +638,18 @@ public:
     // pbrt:apertureShape (pbrt's "aperture": "" = circular).
     std::string GetLensFile() const;
     std::string GetApertureShape() const;
+    // GPUPLAN L7.5: exposure trim (stops) of the film sensor (pbrt:filmExposure).
+    float GetFilmExposure() const;
 
 private:
     mutable std::mutex _mutex;
     HdTimeSampleArray<GfMatrix4d, 4> _xform;
     std::string _sensor, _lensFile, _aperture;
+    float _filmExposure = 0.f;
 };
+
+// GPUPLAN L7.5: pbrt Film parameters of a film stock (camera.cpp).
+std::string HdPbrt_FilmSensorParams(std::string const &stock, const char *who);
 
 // ---------------------------------------------------------------------------
 // A volume field (openvdbAsset, or houdiniFieldAsset with a file on disk).

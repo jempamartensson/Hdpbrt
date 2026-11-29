@@ -801,7 +801,8 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     {
         const double shutterLength =
             _shutter[0] < _shutter[1] ? double(_shutter[1]) - double(_shutter[0]) : 1.0;
-        const double iso = 100.0 * double(exposureScale) / shutterLength;
+        const double iso = 100.0 * double(exposureScale) * std::exp2(double(lens.filmExposure)) /
+                           shutterLength;
         if (iso != 100.0) {
             char buf[64];
             snprintf(buf, sizeof(buf), " \"float iso\" %.9g", iso);

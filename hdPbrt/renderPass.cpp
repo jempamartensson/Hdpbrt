@@ -189,6 +189,7 @@ void HdPbrtRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         }
         if (auto *pcam = dynamic_cast<HdPbrtCamera const *>(cam)) {
             lens.sensor = pcam->GetSensorParams();
+            lens.filmExposure = pcam->GetFilmExposure();
             // GPUPLAN L6.5: a real lens. USD's lens values are in tenths of a
             // scene unit (mm in a cm scene; taken as mm here); the film is the
             // camera's horizontal aperture at the image's aspect.

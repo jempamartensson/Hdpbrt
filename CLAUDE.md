@@ -324,6 +324,10 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `hdpbrtfstop`/`hdpbrtfocallength`/`hdpbrtnormalizeexposure`. 4-column files: same images to float
    rounding (not bit-identical: any change in TraceLensesFromFilm shifts FMA contraction).
    Delegate: camera `pbrt:lensFile`/`pbrt:apertureShape`; tools/lens (converter, glass.json).
+59. Film sensor (GPUPLAN L7): `"string sensor" "hdpbrtfilm"` (`hdpbrtfilmsensitivity` [lambda r g b],
+   `hdpbrtfilmilluminant` CCT; neutral at the reference light reads its luminance). Delegate:
+   camera `pbrt:sensor film`, `pbrt:filmStock`, `pbrt:filmExposure`; tools/filmsim (post, OCIO,
+   spektrafilm importer: data local only, never in this repo, see data/film/README.md).
 
 ## Done in the 2026-11-22 session
 

@@ -91,7 +91,7 @@ LIGHT_SETTINGS = [
      'Full width at half maximum of a band light.', ('pbrt:spectrum', 'band')),
 ]
 CAMERA_SETTINGS = [
-    ('pbrt:sensor', 'Sensor', 'menu', 'cie1931', ['cie1931', 'bands'], 'Sensor',
+    ('pbrt:sensor', 'Sensor', 'menu', 'cie1931', ['cie1931', 'bands', 'film'], 'Sensor',
      'cie1931: a color camera (the image in the working color space). bands: the image\'s R, G '
      'and B are three Gaussian spectral responses in nm (360-1100), written raw: infrared false '
      'color (default bands), monochrome infrared (three equal bands), ...'),
@@ -101,6 +101,12 @@ CAMERA_SETTINGS = [
      'Sensor', 'Spectral response written to the green channel.', ('pbrt:sensor', 'bands')),
     ('pbrt:sensorBlue', 'Blue Band (center, FWHM nm)', 'float2', (550.0, 80.0), (360, 1100),
      'Sensor', 'Spectral response written to the blue channel.', ('pbrt:sensor', 'bands')),
+    ('pbrt:filmStock', 'Film Stock', 'string', 'hdpbrt_synthetic_negative', None, 'Sensor',
+     'pbrt:sensor film: a stock in data/film (name) or a .json path. The image is the raw layer '
+     'exposures (0.18 = mid grey): view it through hdpbrt-film.ocio (tools/filmsim/make_ocio.py) '
+     'and finish it with tools/filmsim/filmsim.py.', ('pbrt:sensor', 'film')),
+    ('pbrt:filmExposure', 'Film Exposure (stops)', 'float', 0.0, (-6, 6), 'Sensor',
+     'Exposure trim of the film sensor, in stops.', ('pbrt:sensor', 'film')),
     ('pbrt:lensFile', 'Lens File', 'file', '', None, 'Lens',
      'A pbrt lens file (tools/lens/prescription2pbrt.py writes them): renders through the real '
      'lens (pbrt realistic camera) with the camera\'s f-stop and focus distance; the lens sets '

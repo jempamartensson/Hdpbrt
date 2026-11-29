@@ -6,6 +6,14 @@
 #include "pxr/base/gf/vec2d.h"
 #include "pxr/usd/sdf/assetPath.h"
 
+#include "pxr/base/js/json.h"
+#include "pxr/base/tf/getenv.h"
+#include "pxr/base/tf/stringUtils.h"
+
+#include <dlfcn.h>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <sstream>
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -53,8 +61,19 @@ void HdPbrtCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPar
             os << " \"string sensor\" \"hdpbrtbands\" \"float hdpbrtsensorbands\" [" << r[0]
                << " " << r[1] << " " << g[0] << " " << g[1] << " " << b[0] << " " << b[1] << "]";
             sensor = os.str();
+        } else if (mode == "film") {
+            // GPUPLAN L7.5: a film stock's layer sensitivities (tools/filmsim
+            // turns the raw layer exposures into the stock's look in post;
+            // hdpbrt-film.ocio previews it in the viewport).
+            VtValue sv = get("pbrt:filmStock");
+            std::string stock = sv.IsHolding<std::string>() ? sv.UncheckedGet<std::string>()
+                                : sv.IsHolding<TfToken>()   ? sv.UncheckedGet<TfToken>().GetString()
+                                : sv.IsHolding<SdfAssetPath>()
+                                    ? sv.UncheckedGet<SdfAssetPath>().GetResolvedPath()
+                                    : std::string();
+            sensor = HdPbrt_FilmSensorParams(stock, GetId().GetText());
         } else if (mode != "cie1931" && !mode.empty()) {
-            TF_WARN("hdPbrt: %s: pbrt:sensor \"%s\" unknown (cie1931, bands)",
+            TF_WARN("hdPbrt: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film)",
                     GetId().GetText(), mode.c_str());
         }
         // GPUPLAN L6.5: a real lens (pbrt realistic camera).
@@ -69,12 +88,18 @@ void HdPbrtCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPar
             return {};
         };
         std::string lensFile = str("pbrt:lensFile"), aperture = str("pbrt:apertureShape");
+        VtValue fe = get("pbrt:filmExposure");
+        const float filmExposure = mode != "film"              ? 0.f
+                                   : fe.IsHolding<float>()     ? fe.UncheckedGet<float>()
+                                   : fe.IsHolding<double>()    ? float(fe.UncheckedGet<double>())
+                                                               : 0.f;
         if (aperture == "circular")
             aperture.clear();
         std::lock_guard<std::mutex> l(_mutex);
         _sensor = sensor;
         _lensFile = lensFile;
         _aperture = aperture;
+        _filmExposure = filmExposure;
     }
     HdCamera::Sync(sceneDelegate, renderParam, dirtyBits);
 }
@@ -83,6 +108,89 @@ std::string HdPbrtCamera::GetSensorParams() const
 {
     std::lock_guard<std::mutex> l(_mutex);
     return _sensor;
+}
+
+float HdPbrtCamera::GetFilmExposure() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    return _filmExposure;
+}
+
+// GPUPLAN L7.5: Film parameters of the hdpbrtfilm sensor from a stock JSON
+// (data/film schema): a path, or a name looked up in $HDPBRT_FILM_DIR and in
+// data/film next to the plugin.
+std::string HdPbrt_FilmSensorParams(std::string const &stock, const char *who)
+{
+    namespace fs = std::filesystem;
+    std::vector<fs::path> cands;
+    if (!stock.empty() && (stock.find('/') != std::string::npos || TfStringEndsWith(stock, ".json")))
+        cands.push_back(stock);
+    else {
+        const std::string name = (stock.empty() ? std::string("hdpbrt_synthetic_negative") : stock) + ".json";
+        if (const std::string d = TfGetenv("HDPBRT_FILM_DIR"); !d.empty())
+            cands.push_back(fs::path(d) / name);
+        Dl_info info;
+        if (dladdr((void *)&HdPbrt_FilmSensorParams, &info) && info.dli_fname) {
+            fs::path dir = fs::path(info.dli_fname).parent_path();
+            cands.push_back(dir / "data" / "film" / name);
+            cands.push_back(dir / ".." / "data" / "film" / name);
+        }
+    }
+    for (const fs::path &p : cands) {
+        std::ifstream in(p);
+        if (!in)
+            continue;
+        std::stringstream ss;
+        ss << in.rdbuf();
+        JsParseError err;
+        JsValue v = JsParseString(ss.str(), &err);
+        if (!v.IsObject()) {
+            TF_WARN("hdPbrt: %s: %s: not a film stock (%s, line %d)", who, p.c_str(),
+                    err.reason.c_str(), err.line);
+            return {};
+        }
+        const JsObject &o = v.GetJsObject();
+        auto arr = [&](const JsObject &obj, const char *k) {
+            std::vector<double> out;
+            auto it = obj.find(k);
+            if (it != obj.end() && it->second.IsArray())
+                for (const JsValue &e : it->second.GetJsArray())
+                    out.push_back(e.IsReal() ? e.GetReal() : double(e.GetInt()));
+            return out;
+        };
+        const std::vector<double> wl = arr(o, "wavelengths_nm");
+        auto ls = o.find("log_sensitivity");
+        if (wl.empty() || ls == o.end() || !ls->second.IsObject()) {
+            TF_WARN("hdPbrt: %s: %s has no wavelengths_nm / log_sensitivity", who, p.c_str());
+            return {};
+        }
+        const std::vector<double> r = arr(ls->second.GetJsObject(), "r"),
+                                  g = arr(ls->second.GetJsObject(), "g"),
+                                  b = arr(ls->second.GetJsObject(), "b");
+        if (r.size() != wl.size() || g.size() != wl.size() || b.size() != wl.size()) {
+            TF_WARN("hdPbrt: %s: %s: sensitivity arrays don't match wavelengths_nm", who,
+                    p.c_str());
+            return {};
+        }
+        double cct = 5500;
+        if (auto ri = o.find("reference_illuminant"); ri != o.end() && ri->second.IsObject()) {
+            auto c = ri->second.GetJsObject().find("cct");
+            if (c != ri->second.GetJsObject().end())
+                cct = c->second.IsReal() ? c->second.GetReal() : double(c->second.GetInt());
+        }
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        os << " \"string sensor\" \"hdpbrtfilm\" \"float hdpbrtfilmilluminant\" " << cct
+           << " \"float hdpbrtfilmsensitivity\" [";
+        for (size_t i = 0; i < wl.size(); ++i)
+            os << " " << wl[i] << " " << std::pow(10.0, r[i]) << " " << std::pow(10.0, g[i])
+               << " " << std::pow(10.0, b[i]);
+        os << " ]";
+        return os.str();
+    }
+    TF_WARN("hdPbrt: %s: film stock \"%s\" not found (a .json path, or a name in "
+            "$HDPBRT_FILM_DIR or data/film next to the plugin)", who, stock.c_str());
+    return {};
 }
 
 std::string HdPbrtCamera::GetLensFile() const

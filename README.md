@@ -128,6 +128,12 @@ Lens files can carry dispersion (Abbe or Sellmeier per glass), even aspheric sur
 internal-focus tables (format in `docs/BUILD_NOTES.md`); `tools/lens/prescription2pbrt.py`
 converts a patent/book table or a Zemax `.zmx` file, with a glass catalogue
 (`tools/lens/glass.json`). Houdini: the Camera LOP's pbrt tab; Blender can't author it.
+Film: `pbrt:sensor` film with `pbrt:filmStock` (a stock in `data/film`) and `pbrt:filmExposure`
+(stops) renders each emulsion layer's exposure from the scene spectrum (0.18 = mid grey).
+`tools/filmsim/filmsim.py` develops that (halation, MTF, characteristic curves, grain, dyes,
+printing, projection) into ACEScg; `tools/filmsim/make_ocio.py` writes `hdpbrt-film.ocio` whose
+views show the look live in the viewport (no grain/halation/MTF there). Only synthetic stocks
+ship for now (`data/film/README.md`).
 True displacement: a material's displacement (MaterialX `displacement` node or UsdPreviewSurface
 `displacement`, driven by an image with constant scale/offset) displaces meshes with uvs, diced
 in screen space (`docs/images/displacement.png`: hdPbrt left, Karma right). Vector displacement
