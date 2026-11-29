@@ -533,6 +533,54 @@ PCIe. (CUDA cards migrate pages, so upstream pbrt runs acceptably there; L1 is p
 ask for it? **Yes (2026-11-29).** (2) **Yes.** (3) **Out of scope** (a clear error). (2) Default `--gpu-memory` by device type as above? (3) Is a scene that doesn't fit in
 VRAM a case to handle (fall back to managed/host for the largest arrays), or out of scope?
 
+### L4. Faster pbrt restarts: design (2026-11-29, for Jens's OK before code)
+
+**Where restart time goes today.** Every edit (camera move included; debounced to 100 ms) makes
+the delegate rewrite the scene and start a new pbrt. Measured on the glass shaderball (458k
+triangles, five 2K EXR textures), 1 spp, wall clock:
+
+| | CPU wavefront | GPU (pbrt-hip) |
+|---|---|---|
+| whole run | 1.23-1.28 s | 1.19-1.31 s |
+| empty scene (process, tables, device init) | 0.25 s | 0.33-0.49 s |
+| image textures (MIP pyramids from five EXRs) | ~0.6 s | ~0.6 s |
+| shapes + pbrt BVH | ~0.17 s | ~0.17 s |
+| HIPRT (build 0.054 s, rest kernel/cache loading) | - | ~0.21 s |
+| rendering 1 spp | | 0.05 s |
+
+So the GPU start itself costs only 0.1-0.25 s more than the CPU's; most of a restart is
+rebuilding a scene that usually hasn't changed (a camera move changes nothing but the camera).
+
+**Three ways, smallest first:**
+
+- **A. Warm spare process.** pbrt gets `--serve`: it initializes (tables, GPU context, HIPRT)
+  and waits for one line on stdin (scene file and per-render arguments), renders it, exits. The
+  delegate keeps one spare running for the active device and starts the next spare as soon as
+  one is taken. Every render is still a fresh process (no state carried over, same failure
+  behaviour as today). Saves ~0.25 s (CPU) to ~0.35-0.5 s (GPU) per restart. Small: a pbrt
+  option plus `PbrtSession` keeping a spare. Cost: one idle process (GPU: its context and
+  HIPRT kernels, a few hundred MB).
+- **B. Persistent session with scene reuse (recommended next).** One pbrt process per
+  viewport, kept between renders: the delegate sends each new scene (file + a hash of the
+  world part, which it already writes separately from camera/film/sampler). pbrt keeps
+  (1) image textures, keyed by file, parameters and mtime (would save the 0.6 s above on most
+  edits); (2) when only camera, film or sampler changed, the whole built world (aggregate, BVH,
+  HIPRT, lights, materials), rebuilding just camera and film: a camera move on the shaderball
+  from ~1.2 s to ~0.1-0.2 s. Limits: camera-dependent dicing (displacement) rewrites meshes on
+  camera moves, so those scenes rebuild the world (or re-dice only past a threshold, later);
+  memory held between renders (cache budget); a crashed session is respawned. Needs pbrt's
+  integrators to rebind camera/film on an existing scene (wavefront and volpath).
+- **C. Full incremental updates** (per-prim edits applied in place, BVH refit), as Cycles or
+  Karma sessions. Weeks; parked.
+
+**Steps.** (1) A. (2) B's texture cache. (3) B's camera-only fast path. Each checked by time to
+first pixel (H4.3's scenes plus the shaderball; CPU and GPU), the live-viewport test (images,
+picks, live COP edits), and section 4 unchanged (renders from files don't use the new paths).
+
+**Questions for Jens.** (1) A first, then B (texture cache, camera fast path), C parked? (2) Keep
+a spare only for the active device (`pbrt:device`), or for both? (3) A memory budget for B's
+caches between renders (e.g. textures up to 25% of RAM, oldest dropped first)?
+
 ### L5. Gaussian splats
 
 **Input:** `UsdVolParticleField3DGaussianSplat` (new in OpenUSD 26.03; we build against 26.08).
