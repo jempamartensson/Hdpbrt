@@ -478,6 +478,61 @@ Intel Arc card: they're in `HWPLAN.md` (B).
 - L5. **Gaussian splats (3DGS).** Details below. A CPU version can start at any time; the GPU
   version needs H3, because it uses the same custom-primitive and filter machinery.
 
+### L2. Explicit GPU memory for discrete cards: design (2026-11-29, for Jens's OK before code)
+
+**Why.** pbrt's GPU scene lives in managed memory and is full of pointers: about 15 tagged-pointer
+families (Shape, Material, Float/SpectrumTexture, Light, Medium, BxDF, PhaseFunction,
+LightSampler, BSSRDF, Camera, Film, Filter, Sampler, ...) plus raw pointers and `pstd::vector`s
+inside them (meshes, images, MIP pyramids, light tables, NanoVDB grids, splat clouds, primvar
+arrays, BVH nodes). On this APU that is free. On a discrete AMD card it isn't: XNACK is off on
+RDNA (`rocminfo`: gfx1151 "XNACK enabled: NO"), so `hipMallocManaged` gives no page migration (HIP
+documents a fallback to host memory the GPU reads over the bus), which is why pbrt-hip's memory
+advice/prefetch are no-ops (`gpu/backend.cpp`). Every scene read in a kernel would then cross
+PCIe. (CUDA cards migrate pages, so upstream pbrt runs acceptably there; L1 is parked anyway.)
+
+**Three ways, from smallest to largest:**
+
+- **A. Bulk data in device memory (recommended first).** Keep the object graph (the tagged
+  pointers and the small structs they point at: materials, textures, lights, ~MBs) in pinned host
+  memory (`hipHostMalloc`, read through the GPU caches; read-only during a render). After scene
+  setup, copy the *bulk* arrays to device memory (`hipMalloc` + `hipMemcpy`) and switch the owning
+  structs' pointers to the device copies: triangle/bilinear meshes (P, N, UV, indices), BVH nodes
+  and HIPRT geometry, image textures (MIP levels), NanoVDB grids, splat clouds, per-instance and
+  per-vertex primvar arrays, emitter tables, film pixels (with a copy back for display and file
+  output). A "frozen after upload" rule: CPU code must not read those arrays once uploaded
+  (audit: CPUAggregate's CPU paths, displacement, light preprocessing; all run before upload). No
+  change to how any object is written; ~15 owner types touched in one new `gpu/upload.cpp`.
+  Expected to recover most of the bandwidth, since bulk arrays are what kernels stream.
+- **B. Pointer-preserving mirror (probe first).** Allocate *all* scene memory from one arena
+  reserved at the same virtual address on both sides (host `mmap` of the range HIP's
+  `hipMemAddressReserve` returns, device memory mapped there with `hipMemMap`), and upload the
+  arena with one copy. Pointers stay valid on both sides, nothing is rewritten. Whether ROCm lets
+  the host map a range HIP reserved for the device is unknown: a 1-day probe on the iGPU decides.
+  If it works, it supersedes A for scene data with less code.
+- **C. Index-based flattening (the plan's original L2).** Tagged pointers become (tag, index) into
+  typed arrays, every pointer member an index, arrays uploaded explicitly. Fully portable (also to
+  Metal, SYCL without USM), but it rewrites every shape, light, material, texture, medium and
+  BxDF access and their creation: weeks, and the riskiest for section 4. Only if A/B leave
+  measurable bandwidth on the table or another backend needs it.
+
+**Steps.**
+1. *Measure the cost of the status quo:* a `PBRT_GPU_MANAGED=host` build mode that allocates the
+   scene with `hipHostMalloc` instead of `hipMallocManaged` (what a dGPU without XNACK gets), and
+   time section 4's scenes on the iGPU (a lower bound: the iGPU reads host memory at full speed;
+   the real dGPU cost waits for a card, HWPLAN A.5).
+2. *Probe B* (VMM arena at one address on both sides). Record the result here.
+3. *Implement A* (or B if the probe works): `--gpu-memory managed|device` (default managed on
+   APUs, device on discrete cards, chosen from `hipDeviceAttributeIntegrated`), the upload pass,
+   the audit, display/film copy-back.
+4. *Acceptance* (as queued): the CPU build unchanged; HIP on the iGPU passes section 4 with
+   managed memory off (`--gpu-memory device`); kernel times reported against managed (the iGPU
+   shows the overhead of the extra copies, not the PCIe benefit); dGPU timings later (HWPLAN A.5,
+   C.6).
+
+**Questions for Jens.** (1) Start with A (and the B probe), and keep C parked unless measurements
+ask for it? (2) Default `--gpu-memory` by device type as above? (3) Is a scene that doesn't fit in
+VRAM a case to handle (fall back to managed/host for the largest arrays), or out of scope?
+
 ### L5. Gaussian splats
 
 **Input:** `UsdVolParticleField3DGaussianSplat` (new in OpenUSD 26.03; we build against 26.08).
