@@ -4,6 +4,7 @@
 #   scripts/build.sh                 # Houdini flavor only
 #   BLENDER=1 scripts/build.sh       # also the Blender 5.3 flavor (see docs/BUILD_NOTES.md)
 #   GPU=1 scripts/build.sh           # also pbrt-hip (AMD GPUs: ROCm in $ROCM, HIPRT 3.2)
+#   OIDN=0 scripts/build.sh          # without OpenImageDenoise (pbrt:denoise then warns)
 #
 # Variables: WORK (default ./_work: pbrt source + build dirs), PREFIX (default ./install),
 # HFS (default /opt/hfs22.0.508), J (parallel jobs, default 8).
@@ -23,6 +24,21 @@ J=${J:-8}
 PBRT_COMMIT=20e41fd
 mkdir -p "$WORK"
 
+# 0. OpenImageDenoise 2.5.1 (Apache-2.0, prebuilt release) for pbrt:denoise
+OIDN_DIR=""
+if [ "${OIDN:-1}" = 1 ]; then
+  OIDN_VER=2.5.1
+  OIDN_SHA256=743c3e2aff8c220d5d70fe6cb970fb3d36f2702d2693c61d1d148e404cf37cd6
+  OIDN_DIR="$WORK/oidn-$OIDN_VER.x86_64.linux"
+  if [ ! -f "$OIDN_DIR/include/OpenImageDenoise/oidn.h" ]; then
+    tgz="$WORK/oidn-$OIDN_VER.x86_64.linux.tar.gz"
+    curl -fsSL -o "$tgz" \
+      "https://github.com/RenderKit/oidn/releases/download/v$OIDN_VER/oidn-$OIDN_VER.x86_64.linux.tar.gz"
+    echo "$OIDN_SHA256  $tgz" | sha256sum -c -
+    tar xzf "$tgz" -C "$WORK"
+  fi
+fi
+
 # 1. pbrt-v4 at a known commit + patches (parent-PID watchdog, depth, id and alpha channels, deformation and N-key motion blur)
 if [ ! -d "$WORK/pbrt-v4/.git" ]; then
   git clone --recursive https://github.com/mmp/pbrt-v4.git "$WORK/pbrt-v4"
@@ -31,7 +47,8 @@ if [ ! -d "$WORK/pbrt-v4/.git" ]; then
   git -C "$WORK/pbrt-v4" am "$ROOT"/patches/*.patch
 fi
 cmake -G Ninja -S "$WORK/pbrt-v4" -B "$WORK/build/pbrt" -DCMAKE_BUILD_TYPE=Release \
-      -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DPBRT_BUILD_NATIVE_EXECUTABLE=ON
+      -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DPBRT_BUILD_NATIVE_EXECUTABLE=ON \
+      -DPBRT_OIDN_PATH="$OIDN_DIR"
 ninja -C "$WORK/build/pbrt" -j$J pbrt_exe imgtool
 
 # 2. hdPbrt for Houdini 22
@@ -73,7 +90,8 @@ if [ "${GPU:-0}" = 1 ]; then
   ninja -C "$WORK/build/hiprt" -j$J
   cmake -G Ninja -S "$WORK/pbrt-v4" -B "$WORK/build/pbrt-hip" -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_CXX_COMPILER="$ROCM/llvm/bin/clang++" -DCMAKE_C_COMPILER="$ROCM/llvm/bin/clang" \
-        -DPBRT_GPU_BACKEND=HIP -DGPU_TARGETS="$GPU_TARGETS" -DPBRT_HIPRT_PATH="$WORK/hiprt"
+        -DPBRT_GPU_BACKEND=HIP -DGPU_TARGETS="$GPU_TARGETS" -DPBRT_HIPRT_PATH="$WORK/hiprt" \
+        -DPBRT_OIDN_PATH="$OIDN_DIR"
   ninja -C "$WORK/build/pbrt-hip" -j$J pbrt_exe
 fi
 

@@ -57,6 +57,7 @@ PXR_NAMESPACE_OPEN_SCOPE
     ((sampler, "pbrt:sampler"))                 \
     ((threads, "pbrt:threads"))                 \
     ((regularize, "pbrt:regularize"))           \
+    ((denoise, "pbrt:denoise"))                 \
     ((depthOfField, "pbrt:depthOfField"))       \
     ((motionBlur, "pbrt:motionBlur"))           \
     ((xformSamples, "pbrt:xformSamples"))       \

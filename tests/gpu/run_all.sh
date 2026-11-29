@@ -58,14 +58,14 @@ say "scenes: $(wc -l < "$WORK/scenes.txt")"
 # Both comparisons share $OUT, so the CPU wavefront renders are reused.
 say "== volpath vs CPU wavefront"
 python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref volpath --test wavefront \
-  --pbrt "$CPU_BUILD/pbrt" --spp "$SPP" --aovs > "$OUT/wavefront.log" 2>&1
+  --pbrt "$CPU_BUILD/pbrt" --spp "$SPP" --aovs --guides > "$OUT/wavefront.log" 2>&1
 say "$(tail -1 "$OUT/wavefront.log")"
 grep -E " (FAIL|ERROR) " "$OUT/wavefront.log" | cut -c1-160 | tee -a "$report"
 grep -q " 0 fail, 0 error" "$OUT/wavefront.log" || status=1
 
 say "== CPU wavefront vs GPU"
 python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref wavefront --test gpu \
-  --pbrt "$CPU_BUILD/pbrt" --pbrt-test "$HIP_BUILD/pbrt-hip" --spp "$SPP" --aovs \
+  --pbrt "$CPU_BUILD/pbrt" --pbrt-test "$HIP_BUILD/pbrt-hip" --spp "$SPP" --aovs --guides \
   --aov-tol 0.002 --depth-tol 1e-3 > "$OUT/gpu.log" 2>&1
 say "$(tail -1 "$OUT/gpu.log")"
 grep -E " (FAIL|ERROR) " "$OUT/gpu.log" | cut -c1-160 | tee -a "$report"

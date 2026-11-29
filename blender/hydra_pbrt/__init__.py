@@ -71,6 +71,7 @@ class PbrtHydraRenderEngine(bpy.types.HydraRenderEngine):
             'pbrt:sampler': s.sampler,
             'pbrt:threads': s.threads,
             'pbrt:regularize': s.regularize,
+            'pbrt:denoise': s.denoise,
         }
         if not viewport:
             result['aovToken:Combined'] = "color"
@@ -118,6 +119,10 @@ class PbrtSceneProperties(bpy.types.PropertyGroup):
         default='zsobol')
     threads: bpy.props.IntProperty(
         name="Threads", description="0 = all cores but two", default=0, min=0)
+    denoise: bpy.props.BoolProperty(
+        name="Denoise",
+        description="Denoise the finished image with OpenImageDenoise",
+        default=False)
     regularize: bpy.props.BoolProperty(
         name="Regularize", description="Roughen near-specular paths to reduce fireflies",
         default=False)
@@ -155,6 +160,7 @@ class PBRT_HYDRA_RENDER_PT_settings(bpy.types.Panel):
         layout.prop(s, "sampler")
         layout.prop(s, "threads")
         layout.prop(s, "regularize")
+        layout.prop(s, "denoise")
         layout.prop(s, "export_path")
 
 

@@ -74,10 +74,14 @@ length in pixels, default 2), `pbrt:dicingMaxTriangles` (per displaced mesh, def
 Material Builder graph, to compare; default off), `pbrt:exportPath`,
 `pbrt:device` (`cpu` or `gpu`: `pbrt-hip` next to `pbrt`, wavefront integrator, so
 `pbrt:integrator` doesn't apply; falls back to the CPU with one warning without `pbrt-hip` or
-an AMD GPU), `pbrt:gpuDevice` (-1: automatic, prefers a discrete GPU).
+an AMD GPU), `pbrt:gpuDevice` (-1: automatic, prefers a discrete GPU),
+`pbrt:denoise` (OpenImageDenoise on the finished image, with albedo and normal from the first
+hit; default off; the viewport shows the noisy image while it refines; refraction through
+glass gets blurred, since the guides come from the glass surface).
 
 Environment: `HDPBRT_PBRT_EXECUTABLE`, `HDPBRT_TMPDIR`, `HDPBRT_KEEP_TMP=1`,
-`HDPBRT_DEVICE=cpu|gpu` (overrides `pbrt:device`), `HDPBRT_HIPRT_CACHE` (HIPRT's compiled
+`HDPBRT_DEVICE=cpu|gpu` (overrides `pbrt:device`), `HDPBRT_OIDN_DEVICE=cpu|hip|default`
+(where the denoiser runs; default: OIDN's choice, a supported GPU first), `HDPBRT_HIPRT_CACHE` (HIPRT's compiled
 kernels, default `~/.cache/hdpbrt/hiprt`), `HDPBRT_HIPRT=0` (GPU traversal without HIPRT),
 `HDPBRT_DEBUG=1` (prints AOV bindings and mesh primvars), `HDPBRT_REVERSED_DEPTH=0/1`
 (Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build).

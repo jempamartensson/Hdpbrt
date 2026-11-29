@@ -117,6 +117,7 @@ void HdPbrtRenderDelegate::_Init()
         HdPbrtSettingsTokens->sampler, VtValue(std::string("zsobol")));
     add("Threads (0 = all but two)", HdPbrtSettingsTokens->threads, VtValue(0));
     add("Regularize BSDFs", HdPbrtSettingsTokens->regularize, VtValue(false));
+    add("Denoise", HdPbrtSettingsTokens->denoise, VtValue(false));
     add("Depth of Field (camera fStop / focusDistance)", HdPbrtSettingsTokens->depthOfField,
         VtValue(true));
     add("Motion Blur (camera shutter)", HdPbrtSettingsTokens->motionBlur, VtValue(true));
@@ -800,6 +801,10 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     }
     if (!hasEnvironment)
         os << " \"bool hdpbrtalpha\" true";
+    // GPUPLAN L3: OpenImageDenoise on the finished image (albedo and normal
+    // guides from the first hit); the viewport shows it once pbrt is done.
+    if (GetSetting<bool>(HdPbrtSettingsTokens->denoise, false))
+        os << " \"bool hdpbrtdenoise\" true";
     os << "\n";
     os << "Sampler " << HdPbrt_Quote(GetSetting<std::string>(HdPbrtSettingsTokens->sampler,
                                                              "zsobol"))

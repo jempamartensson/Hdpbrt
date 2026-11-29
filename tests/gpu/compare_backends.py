@@ -27,6 +27,11 @@
 # scenes whose film records them. The test backend is rendered at seed 0 too,
 # so camera samples match: ids must be equal and depth within 1e-4 relative
 # where both have a hit; coverage passes like a color channel (noise floor).
+# --guides (with --aovs): render each scene from a copy next to it
+# (<scene>.guides.pbrt) whose rgb film has "bool hdpbrtdenoiseaux" true, and
+# compare the denoiser guides (<image>.albedo.pfm, .normal.pfm, GPUPLAN L3) at
+# seed 0: equal within 1e-3 except --aov-tol of the pixels, or RMSE within 1.25x
+# the reference's seed-to-seed floor (aovs=stat scenes: reported, not checked). The color comparison is unaffected.
 import argparse, os, re, subprocess, sys, time
 import numpy as np
 
@@ -43,6 +48,7 @@ ap.add_argument('--force', action='store_true')
 ap.add_argument('--timeout', type=int, default=1800)
 ap.add_argument('--clamp', type=float, default=10.0)
 ap.add_argument('--aovs', action='store_true')
+ap.add_argument('--guides', action='store_true')
 # Fraction of hit pixels whose first-hit id/depth may differ (and the hit
 # count change): 0 between CPU integrators; GPU camera rays differ from the
 # CPU's by ulps, so silhouette pixels can hit a neighbour (use 0.002).
@@ -117,6 +123,22 @@ for line in open(args.scenes):
 
 os.makedirs(args.outdir, exist_ok=True)
 rows = []
+def with_guides(scene):
+    out = scene[:-len('.pbrt')] + '.guides.pbrt' if scene.endswith('.pbrt') else scene + '.guides'
+    src = open(scene).read()
+    new, n = re.subn(r'^(Film\s+"rgb")', r'\1 "bool hdpbrtdenoiseaux" true', src, count=1,
+                     flags=re.M)
+    if n == 0:
+        return scene
+    if not os.path.exists(out) or open(out).read() != new:
+        with open(out, 'w') as f:
+            f.write(new)
+    return out
+
+
+if args.guides:
+    scenes = [(n, with_guides(s), spp, st) for n, s, spp, st in scenes]
+
 for name, scene, spp, aovstat in scenes:
     r0, t0 = render(args.ref, name, scene, 0, spp)
     r1, _ = render(args.ref, name, scene, 1, spp)
@@ -173,6 +195,29 @@ for name, scene, spp, aovstat in scenes:
             aov_ok = id_bad <= allow and z_bad <= allow and abs(hit_diff) <= allow and a_ok
             detail += '  aovs: ids bad %d, depth bad %d, hit pixels %+d, alpha %.4f/%.4f %s' % (
                 id_bad, z_bad, hit_diff, mt2, ma, 'ok' if a_ok else 'BAD')
+            if args.guides and os.path.exists(r0 + '.albedo.pfm') and \
+                    os.path.exists(t0p + '.albedo.pfm'):
+                worst = []
+                for g in ('albedo', 'normal'):
+                    g0, g1, gt = (read_pfm(x + '.' + g + '.pfm') for x in (r0, r1, t0p))
+                    # Equal pixels, or (textured albedo: volpath filters the
+                    # first hit with the camera ray's differentials, wavefront
+                    # with pbrt's approximation) RMSE within the noise floor.
+                    gf = np.sqrt(((g1 - g0) ** 2).mean())
+                    ge = np.sqrt(((gt - g0) ** 2).mean())
+                    bad = int((np.abs(gt - g0).max(axis=2) > 1e-3).sum())
+                    floor_ok = ge <= 1.25 * gf or ge < 1e-6
+                    if aovstat:
+                        # The reported surface is random behind thin walls and
+                        # media (as depth and ids, not checked); reported only.
+                        # Open item: soapbubble/thin_walled guide means differ by
+                        # 2-5% between volpath and wavefront.
+                        g_ok = True
+                    else:
+                        g_ok = bad <= int(args.aov_tol * g0.shape[0] * g0.shape[1]) or floor_ok
+                    worst.append('%s bad %d rmse/floor %.2f' % (g, bad, ge / gf if gf > 0 else 0.0))
+                    aov_ok = aov_ok and g_ok
+                detail += ', guides: ' + ', '.join(worst)
             if not aov_ok:
                 ok = False
                 rows.append((name, 'FAIL', detail))

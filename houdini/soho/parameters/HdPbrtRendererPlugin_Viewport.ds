@@ -120,6 +120,18 @@
     }
 
     parm {
+        name    "xn__pbrtdenoise_xta"
+        label   "Denoise"
+        type    toggle
+        size    1
+        default { 0 }
+        help    "Denoise the finished image with OpenImageDenoise (albedo and normal from the first hit). The viewport shows the noisy image while it refines and the denoised one when done."
+        parmtag { "spare_category" "Integrator" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+
+    parm {
         name    "xn__pbrtdepthOfField_21a"
         label   "Depth of Field"
         type    toggle

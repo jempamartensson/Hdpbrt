@@ -20,7 +20,7 @@ pieces (render buffer, instancer, implicit-surface scene index plugin) from USD'
 - **Render settings** (Houdini: Render Settings LOP custom attributes or viewport delegate
   options; Blender: the add-on panel): `pbrt:pixelSamples` (256), `pbrt:maxDepth` (5),
   `pbrt:integrator` (volpath), `pbrt:sampler` (zsobol), `pbrt:threads` (0 = all but two),
-  `pbrt:regularize`, `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
+  `pbrt:regularize`, `pbrt:denoise` (false; OpenImageDenoise), `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
   `pbrt:exportPath` (also write the .pbrt scene there).
 - **Husk:** not testable here: the Apprentice licence refuses third-party delegates in husk.
 
@@ -289,6 +289,20 @@ systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pb
 | mat_open_pbr--feature_subsurface | 7.4 s | 85.4 s | 115.0 s |
 | pyro_f3 | 4.3 s | 8.7 s | 6.7 s |
 
+
+## Denoising (OpenImageDenoise, GPUPLAN L3)
+
+pbrt links OpenImageDenoise 2.5.1 (Apache-2.0) when it finds it: `PBRT_OIDN_PATH`, by default
+the prebuilt release unpacked next to the pbrt checkout (`src/oidn-2.5.1.x86_64.linux` here;
+`scripts/build.sh` downloads it and checks its sha256; `OIDN=0` skips it). Film parameters:
+`"bool hdpbrtdenoise"` (the delegate writes it for `pbrt:denoise`) denoises the image when it's
+written; `"bool hdpbrtdenoiseaux"` only records the guides (weighted mean first-hit albedo in the
+film's color space, camera-space shading normal; escaped camera rays: clamped background color,
+normal 0). `HDPBRT_OIDN_DEVICE=cpu|hip|default` picks OIDN's device (falls back to the CPU).
+OIDN 2.5.1's HIP device supports gfx1151: 640x400 in 0.018 s (CPU device 0.040 s). With
+`HDPBRT_DUMP_AOVS`, pbrt also writes `<image>.albedo.pfm`, `.normal.pfm` and (denoising)
+`.noisy.pfm`. test_scene at 4 spp: relative MSE against 1024 spp 0.204 -> 0.0052 (39x), mean
+within 0.1%; refraction through glass is blurred (first-hit guides).
 
 ## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
 

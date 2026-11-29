@@ -1,9 +1,11 @@
 # hdPbrt: working notes for Claude Code
 
-hdPbrt is a Hydra render delegate for pbrt-v4, used from Houdini 22 Solaris (Apprentice) and
-Blender 5.3. It is CPU only, on a Strix Halo machine (gfx1151, 128 GB). This repo is
-`git@github.com:jempamartensson/Hdpbrt.git` (branch `main`). It pushes over SSH with
-`~/.ssh/id_ed25519`, which is on Jens's GitHub. There are no HTTPS credentials and no `gh`.
+hdPbrt is a Hydra render delegate for pbrt-v4, used from Houdini 22 Solaris (Indie licence
+since 2026-11-29; Apprentice before) and Blender 5.3. It renders on the CPU and, through HIP
+(`pbrt-hip`, GPUPLAN.md), on the Strix Halo iGPU (gfx1151, 128 GB shared memory). Discrete GPUs
+aren't tested yet (`HWPLAN.md`). This repo is `git@github.com:jempamartensson/Hdpbrt.git`
+(branch `main`). It pushes over SSH with `~/.ssh/id_ed25519`, which is on Jens's GitHub. There
+are no HTTPS credentials and no `gh`.
 
 Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hydra/BUILD_NOTES.md`).
 
@@ -306,6 +308,10 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    CPU image textures (MIPMap in managed memory) on every backend, `HDPBRT_GPU_TEXTURES=hardware`
    for CUDA/HIP texture objects. SYCL tests run on the CPU device only (a gfx1151 SYCL run hung
    the iGPU and the desktop, 2026-11-29).
+56. OpenImageDenoise (GPUPLAN L3): RGBFilm `"bool hdpbrtdenoiseaux"` (first-hit albedo + camera-space
+   normal guides) and `"bool hdpbrtdenoise"` (OIDN RT filter in WriteImage; file and final display
+   update denoised; `HDPBRT_OIDN_DEVICE`); optional `PBRT_OIDN_PATH` (default
+   `src/oidn-2.5.1.x86_64.linux`). Delegate setting `pbrt:denoise`.
 
 ## Done in the 2026-11-22 session
 
@@ -338,7 +344,14 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
   and `dso/usd_plugins/plugInfo.json`.
 - hython FrameRecorder tests (`test/hydra_render.py`) don't catch viewport problems. Use the
   live-viewport test.
-- Husk can't be tested: the Apprentice licence refuses third-party delegates.
+- Husk: Jens has a Houdini **Indie** licence since 2026-11-29. Under Apprentice, husk refused
+  third-party delegates. Indie allows them, so husk can render hdPbrt, but it **hasn't been run
+  yet**. Once it works, record the exact command here and prefer husk for batch tests: it goes
+  through Solaris's own render path (Render Settings prims, render products/AOVs, frame ranges)
+  and runs Karma and hdPbrt under one harness. Starting point (check flags with `husk --help`):
+  `husk -R HdPbrtRendererPlugin -s /Render/<settings> -o out.exr scene.usda`. husk can't select
+  variants; use a wrapper layer (e.g. `tests/spectral/prism/prism_through_prism.usda`). Indie
+  caps render resolution at 4K.
 
 ## Live-viewport test (without touching Jens's desktop)
 

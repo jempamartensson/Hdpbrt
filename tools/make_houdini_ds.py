@@ -38,6 +38,9 @@ SETTINGS = [
      'Integrator', "pbrt's integrator. volpath handles media, light linking and all hdPbrt features."),
     ('pbrt:regularize', 'Regularize BSDFs', 'bool', False, None, 'Integrator',
      'Roughen near-specular BSDFs after the first diffuse bounce (fewer caustic fireflies, biased).'),
+    ('pbrt:denoise', 'Denoise', 'bool', False, None, 'Integrator',
+     'Denoise the finished image with OpenImageDenoise (albedo and normal from the first hit). '
+     'The viewport shows the noisy image while it refines and the denoised one when done.'),
     ('pbrt:depthOfField', 'Depth of Field', 'bool', True, None, 'Camera',
      "Thin-lens depth of field from the camera's fStop and focusDistance."),
     ('pbrt:motionBlur', 'Motion Blur', 'bool', True, None, 'Motion Blur',

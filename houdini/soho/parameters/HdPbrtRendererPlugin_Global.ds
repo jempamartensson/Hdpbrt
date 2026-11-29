@@ -212,6 +212,31 @@
     }
 
     parm {
+        name    "xn__pbrtdenoise_control_y6a"
+        label   "Denoise"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtdenoise_xta"
+        label   "Denoise"
+        type    toggle
+        size    1
+        default { 0 }
+        help    "Denoise the finished image with OpenImageDenoise (albedo and normal from the first hit). The viewport shows the noisy image while it refines and the denoised one when done."
+        parmtag { "spare_category" "Integrator" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ xn__pbrtdenoise_control_y6a == block } { xn__pbrtdenoise_control_y6a == none }"
+    }
+
+    parm {
         name    "xn__pbrtdepthOfField_control_3fb"
         label   "Depth of Field"
         type    string
