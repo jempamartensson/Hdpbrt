@@ -332,6 +332,16 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `"bool hdpbrtrawsensor"` for named/table sensors, tabulated wavelength pdf for raw/band/film
    sensors (`SampledWavelengths::HdPbrtSampleTabulated`). Delegate: `pbrt:sensor` named/table,
    `pbrt:sensorFile`, `pbrt:rawSensor`; tools/camera/compare_raw.py.
+61. GPU scene memory (GPUPLAN L2, option B): `--gpu-memory managed|device|host|auto` (HIP; auto =
+   device on discrete GPUs, managed on integrated ones). device: `CUDATrackedMemoryResource`
+   serves scene allocations from an arena reserved with `hipMemAddressReserve`, backed by device
+   memory (64 MiB chunks) and host-mapped at the same addresses (`mmap MAP_FIXED`), so pointers
+   built on the host hold in kernels; `PrefetchGPUAllocations` uploads it (`Upload(true)`) and
+   freezes it: later allocations are managed, and the host must not write arena memory after.
+   GPU-written state (film, work queues, pixel state, stats) is allocated under
+   `CUDATrackedMemoryResource::ManagedScope`, outside the arena. A scene larger than the GPU's
+   memory stops with a message (out of scope, Jens). host: all GPU allocations pinned host memory
+   (what a dGPU without XNACK reads; for measurements). Images identical in all modes.
 
 ## Done in the 2026-11-22 session
 

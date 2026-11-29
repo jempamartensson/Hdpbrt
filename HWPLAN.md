@@ -40,6 +40,10 @@ With the Radeon in, HIP sees two devices (iGPU and dGPU).
 4. **H4 on the dGPU:** the live-viewport test in GPU mode with the dGPU selected.
 5. **L2 data (if L2 is done):** dGPU render times with managed memory against L2's explicit
    upload. Correctness: section 4 with managed memory off.
+   L2 is done (2026-11-29): run section 4 with `--gpu-memory device` (HIP_BUILD pointing at a directory
+   whose `pbrt-hip` is `exec <build>/pbrt-hip --gpu-memory device "$@"`, plus a `pbrt_test` link) and time managed / host / device on the scenes in GPUPLAN's L2 row;
+   `auto` picks device on a discrete card, so also check that an unflagged run says "GPU scene arena"
+   under `--log-level verbose`.
 6. Store results in `tests/gpu/out/amd-dgpu/`.
 
 ## B. Intel Arc (SYCL + Embree GPU)
