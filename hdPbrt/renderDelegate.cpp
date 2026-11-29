@@ -789,6 +789,12 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
        << " \"integer xresolution\" " << width << " \"integer yresolution\" " << height
        << " \"bool hdpbrtdepth\" true \"bool hdpbrtids\" true"
        << " \"bool hdpbrtkeepcolorspace\" true" << lens.sensor;
+    // GPUPLAN L6.5: a real lens images onto a film of the camera's size.
+    if (!lens.lensFile.empty() && lens.filmDiagonalMm > 0.f) {
+        char d[64];
+        snprintf(d, sizeof(d), " \"float diagonal\" %.9g", lens.filmDiagonalMm);
+        os << d;
+    }
     // pbrt scales the image by (shutterclose - shutteropen) * iso / 100. The
     // motion-blur shutter must not change the brightness, so cancel it, and
     // apply the camera's exposure scale instead.
@@ -853,8 +859,29 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
         sx1 = (1 + proj[2][0]) / proj[0][0];
         sy0 = (-1 + proj[2][1]) / proj[1][1];
         sy1 = (1 + proj[2][1]) / proj[1][1];
+        if (!lens.lensFile.empty()) {
+            // GPUPLAN L6.5: pbrt's realistic camera through the lens file; pbrt
+            // sets the stop for the f-number (hdpbrtfstop) and warns when the
+            // lens's focal length differs from USD's by more than 5%.
+            char l[256];
+            snprintf(l, sizeof(l),
+                     "Camera \"realistic\" \"string lensfile\" %s \"float focusdistance\" %.9g"
+                     " \"bool hdpbrtnormalizeexposure\" true",
+                     HdPbrt_Quote(lens.lensFile).c_str(), lens.focusDistance);
+            os << l;
+            if (lens.fStop > 0.f) {
+                snprintf(l, sizeof(l), " \"float hdpbrtfstop\" %.9g", lens.fStop);
+                os << l;
+            }
+            if (lens.focalLengthMm > 0.f) {
+                snprintf(l, sizeof(l), " \"float hdpbrtfocallength\" %.9g", lens.focalLengthMm);
+                os << l;
+            }
+            if (!lens.aperture.empty())
+                os << " \"string aperture\" " << HdPbrt_Quote(lens.aperture);
+        } else
         os << "Camera \"perspective\" \"float fov\" 90";
-        if (lens.lensRadius > 0.f && lens.focusDistance > 0.f) {
+        if (lens.lensFile.empty() && lens.lensRadius > 0.f && lens.focusDistance > 0.f) {
             char l[128];
             snprintf(l, sizeof(l), " \"float lensradius\" %.9g \"float focaldistance\" %.9g",
                      lens.lensRadius, lens.focusDistance);
@@ -864,7 +891,8 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     char sw[256];
     snprintf(sw, sizeof(sw), " \"float screenwindow\" [%.9g %.9g %.9g %.9g]", sx0, sx1, sy0,
              sy1);
-    os << sw;
+    if (lens.lensFile.empty() || ortho)  // a real lens frames by its own optics
+        os << sw;
     // Motion blur: pbrt samples ray times over the camera shutter, and the
     // prims' animated transforms span the same interval (TransformTimes).
     if (shutter[0] < shutter[1]) {

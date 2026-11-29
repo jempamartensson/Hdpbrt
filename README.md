@@ -118,6 +118,16 @@ glows as on infrared film. In Houdini, MaterialX standard/OpenPBR surface and US
 Surface nodes get a "pbrt" folder with an Infrared Reflectance checkbox (new nodes; for existing
 ones run `hdpbrt_houdini.add_material_parms(hou.selectedNodes())` in the Python shell), and the
 Render Geometry Settings LOP has it per object. See `docs/images/infrared.png`.
+Real lenses: a camera attribute `pbrt:lensFile` (a pbrt lens file) renders through that lens
+with pbrt's realistic camera: the camera's fStop (pbrt finds the stop size for it) and
+focusDistance, the film size from its horizontal aperture, brightness normalized to a pinhole
+at the film centre (exposure stays USD's), so vignetting, distortion and bokeh are the lens's.
+The lens sets the focal length (USD's focalLength is ignored; pbrt warns past 5%), and the scene
+must be in meters. `pbrt:apertureShape`: circular, pentagon, star, square, gaussian or an image.
+Lens files can carry dispersion (Abbe or Sellmeier per glass), even aspheric surfaces and
+internal-focus tables (format in `docs/BUILD_NOTES.md`); `tools/lens/prescription2pbrt.py`
+converts a patent/book table or a Zemax `.zmx` file, with a glass catalogue
+(`tools/lens/glass.json`). Houdini: the Camera LOP's pbrt tab; Blender can't author it.
 True displacement: a material's displacement (MaterialX `displacement` node or UsdPreviewSurface
 `displacement`, driven by an image with constant scale/offset) displaces meshes with uvs, diced
 in screen space (`docs/images/displacement.png`: hdPbrt left, Karma right). Vector displacement

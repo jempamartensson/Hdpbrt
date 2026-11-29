@@ -155,9 +155,14 @@ bool HdPbrt_WriteIESTable(const std::string &iesPath, float angleScale, bool nor
 struct HdPbrtLens {
     float lensRadius = 0.f, focusDistance = 0.f;
     std::string sensor;  // Film sensor parameters (camera pbrt:sensor), or ""
+    // GPUPLAN L6.5: camera pbrt:lensFile -> pbrt's realistic camera.
+    std::string lensFile, aperture;
+    float fStop = 0.f, focalLengthMm = 0.f, filmDiagonalMm = 0.f;
     bool operator==(HdPbrtLens const &o) const {
         return lensRadius == o.lensRadius && focusDistance == o.focusDistance &&
-               sensor == o.sensor;
+               sensor == o.sensor && lensFile == o.lensFile && aperture == o.aperture &&
+               fStop == o.fStop && focalLengthMm == o.focalLengthMm &&
+               filmDiagonalMm == o.filmDiagonalMm;
     }
     bool operator!=(HdPbrtLens const &o) const { return !(*this == o); }
 };
@@ -628,11 +633,15 @@ public:
     HdTimeSampleArray<GfMatrix4d, 4> GetTransformSamples() const;
     // pbrt Film parameters for the camera's spectral response (pbrt:sensor).
     std::string GetSensorParams() const;
+    // GPUPLAN L6.5: pbrt:lensFile (resolved path, "" = thin lens) and
+    // pbrt:apertureShape (pbrt's "aperture": "" = circular).
+    std::string GetLensFile() const;
+    std::string GetApertureShape() const;
 
 private:
     mutable std::mutex _mutex;
     HdTimeSampleArray<GfMatrix4d, 4> _xform;
-    std::string _sensor;
+    std::string _sensor, _lensFile, _aperture;
 };
 
 // ---------------------------------------------------------------------------

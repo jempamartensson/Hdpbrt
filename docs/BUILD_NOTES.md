@@ -324,6 +324,41 @@ vs hdParticleField (screen-space splatting) on the splats-only scene: display va
 inside the silhouette (pbrt slightly brighter). Section 4 collects `gen_splat_scene` and
 `gen_splats_only`.
 
+## Real lenses (GPUPLAN L6)
+
+pbrt's `realistic` camera reads 4-column lens files (radius thickness nd aperture, mm, scene side
+first, radius 0 = stop) exactly as upstream (same images to float rounding: 1% of pixels move by
+under 2e-4). Files starting with `# hdpbrt-lens 2` add per row `vd=<Abbe>` (Cauchy fit through nd),
+`sellmeier=B1,B2,B3,C1,C2,C3` (C in um^2), `k=<conic>`, `a=A4,A6,...,A16` (even aspheric terms, per
+mm), and lines `# focus <distance m|inf> <row>=<thickness mm> ...` (internal focusing: the gaps are
+interpolated in 1/distance; the film distance is still pbrt's thick-lens focus). Dispersion:
+camera rays trace the hero wavelength and drop the others (more colour noise, real lateral and
+longitudinal colour); exit pupils cover 400-700 nm. Aspheres: Newton iteration on the sag from the
+spherical hit, in double. Camera parameters: `"float hdpbrtfstop"` (stop size for that f-number
+from a paraxial trace; wide open if the lens can't), `"float hdpbrtfocallength"` (warns when the
+lens differs by more than 5%), `"bool hdpbrtnormalizeexposure"` (film centre as bright as a
+pinhole).
+
+`tools/lens/prescription2pbrt.py` (CSV/TSV or Zemax `.zmx` -> `.dat` and `.ext.dat`; paraxial focal
+length, f-number, real-ray image circle, `--plot` cross-section) and `tools/lens/glass.json` (756
+SCHOTT/OHARA/HOYA glasses: 378 with Sellmeier, the rest nd/vd; built by
+`build_glass_catalog.py` from the refractiveindex.info database, CC0, at a pinned commit; the
+numbers come from the makers' Zemax catalogues). pbrt's sample lenses (pbrt-v4-scenes/lenses)
+carry no licence: the tests download them (`src/dl-lenses`, pinned commit and sha256) and never
+commit them. `tests/lens/test_singlet.csv` (our own: stop + aspheric N-SF11 biconvex) feeds
+section 4 (`gen_lens_singlet`, via `tests/lens/make_lens_scene.py`).
+
+Checks: dgauss 50 mm: converter focal length 50.358 mm = pbrt's 50.3577, f/2.03; f/4 -> stop
+8.679 mm = f/4.000 by the converter, and the same image as that diameter given directly.
+Dispersion (N-SF11 singlet, spectral film): edges at 456 / 531 / 643 nm 22 px (130 um) apart at the
+corner, as an independent chief-ray trace predicts in size; none without dispersion. Aspheres:
+plano-convex f = 50 mm, spot RMS 118 um spherical -> 6.3 um with k = -n^2 (exact hyperboloid),
+5.9 um with the same surface as sphere + A4..A16, bit-identical image for k = 0 vs the spherical
+path. Converted `.zmx` (N-BK7, k = -nd^2): 2.7 um without dispersion, 97 um with (longitudinal
+colour). Focus tables: identical to the plain lens at the table's far entry; at 1.5 m the framing
+changes (breathing). Exposure normalization: film centre 0.99 / 1.00 of a perspective camera at
+f/2 / f/8. CPU wavefront = GPU (0.09% on the spot test, otherwise 1e-5).
+
 ## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
 
 Backend layer only: SYCL builds compile the backend's kernels, not the wavefront

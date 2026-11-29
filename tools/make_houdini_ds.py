@@ -101,6 +101,13 @@ CAMERA_SETTINGS = [
      'Sensor', 'Spectral response written to the green channel.', ('pbrt:sensor', 'bands')),
     ('pbrt:sensorBlue', 'Blue Band (center, FWHM nm)', 'float2', (550.0, 80.0), (360, 1100),
      'Sensor', 'Spectral response written to the blue channel.', ('pbrt:sensor', 'bands')),
+    ('pbrt:lensFile', 'Lens File', 'file', '', None, 'Lens',
+     'A pbrt lens file (tools/lens/prescription2pbrt.py writes them): renders through the real '
+     'lens (pbrt realistic camera) with the camera\'s f-stop and focus distance; the lens sets '
+     'the focal length (USD\'s is ignored), the film size is the camera\'s aperture. '
+     'The scene must be in meters.'),
+    ('pbrt:apertureShape', 'Aperture Shape', 'string', 'circular', None, 'Lens',
+     'Bokeh shape: circular, pentagon, star, square, gaussian, or an image file.'),
 ]
 
 # Render Geometry Settings LOP: primvars on geometry prims.

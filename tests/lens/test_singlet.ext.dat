@@ -1,0 +1,6 @@
+# hdpbrt-lens 2
+# written by hdPbrt tools/lens/prescription2pbrt.py
+#  radius  thickness  nd  aperture  [vd= sellmeier= k= a=]
+0	8	0	10
+60	6	1.78472	30	sellmeier=1.73759695,0.313747346,1.89878101,0.013188707,0.0623068142,155.23629	k=-0.6
+-60	40	1	30

@@ -319,6 +319,11 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    (splats.cpp, prim type particleField), `pbrt:splatIntensity`. Also: tracked-memory
    deallocation of unknown pointers is a LOG_FATAL (an intermittent GPU crash there, 2/~100 runs
    of mat_open_pbr--glass on 2026-11-29, not reproduced since).
+58. Real lenses (GPUPLAN L6): realistic camera extended lens format `# hdpbrt-lens 2` (vd=,
+   sellmeier=, k=, a=A4..A16; `# focus` gap tables), hero-wavelength dispersion, Newton aspheres,
+   `hdpbrtfstop`/`hdpbrtfocallength`/`hdpbrtnormalizeexposure`. 4-column files: same images to float
+   rounding (not bit-identical: any change in TraceLensesFromFilm shifts FMA contraction).
+   Delegate: camera `pbrt:lensFile`/`pbrt:apertureShape`; tools/lens (converter, glass.json).
 
 ## Done in the 2026-11-22 session
 

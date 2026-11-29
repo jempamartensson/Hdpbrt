@@ -1,0 +1,4 @@
+radius,thickness,glass,diameter,k
+stop,8,,10,
+60,6,N-SF11,30,-0.6
+-60,40,,30,

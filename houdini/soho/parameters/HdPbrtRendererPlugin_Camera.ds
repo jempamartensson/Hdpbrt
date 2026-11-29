@@ -117,4 +117,54 @@
         hidewhen "{ xn__pbrtsensor_bsa != "bands" }"
     }
 
+    parm {
+        name    "xn__pbrtlensFile_control_l8a"
+        label   "Lens File"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtlensFile_kva"
+        label   "Lens File"
+        type    file
+        size    1
+        default { "" }
+        help    "A pbrt lens file (tools/lens/prescription2pbrt.py writes them): renders through the real lens (pbrt realistic camera) with the camera's f-stop and focus distance; the lens sets the focal length (USD's is ignored), the film size is the camera's aperture. The scene must be in meters."
+        parmtag { "spare_category" "Lens" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+        disablewhen "{ xn__pbrtlensFile_control_l8a == block } { xn__pbrtlensFile_control_l8a == none }"
+    }
+
+    parm {
+        name    "xn__pbrtapertureShape_control_qhb"
+        label   "Aperture Shape"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtapertureShape_p3a"
+        label   "Aperture Shape"
+        type    string
+        size    1
+        default { "circular" }
+        help    "Bokeh shape: circular, pentagon, star, square, gaussian, or an image file."
+        parmtag { "spare_category" "Lens" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+        disablewhen "{ xn__pbrtapertureShape_control_qhb == block } { xn__pbrtapertureShape_control_qhb == none }"
+    }
+
 }

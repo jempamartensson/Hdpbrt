@@ -4,6 +4,7 @@
 
 #include "pxr/imaging/hd/sceneDelegate.h"
 #include "pxr/base/gf/vec2d.h"
+#include "pxr/usd/sdf/assetPath.h"
 
 #include <sstream>
 
@@ -56,8 +57,24 @@ void HdPbrtCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPar
             TF_WARN("hdPbrt: %s: pbrt:sensor \"%s\" unknown (cie1931, bands)",
                     GetId().GetText(), mode.c_str());
         }
+        // GPUPLAN L6.5: a real lens (pbrt realistic camera).
+        auto str = [&](const char *name) -> std::string {
+            VtValue v = get(name);
+            if (v.IsHolding<SdfAssetPath>()) {
+                const SdfAssetPath &a = v.UncheckedGet<SdfAssetPath>();
+                return a.GetResolvedPath().empty() ? a.GetAssetPath() : a.GetResolvedPath();
+            }
+            if (v.IsHolding<std::string>()) return v.UncheckedGet<std::string>();
+            if (v.IsHolding<TfToken>()) return v.UncheckedGet<TfToken>().GetString();
+            return {};
+        };
+        std::string lensFile = str("pbrt:lensFile"), aperture = str("pbrt:apertureShape");
+        if (aperture == "circular")
+            aperture.clear();
         std::lock_guard<std::mutex> l(_mutex);
         _sensor = sensor;
+        _lensFile = lensFile;
+        _aperture = aperture;
     }
     HdCamera::Sync(sceneDelegate, renderParam, dirtyBits);
 }
@@ -66,6 +83,18 @@ std::string HdPbrtCamera::GetSensorParams() const
 {
     std::lock_guard<std::mutex> l(_mutex);
     return _sensor;
+}
+
+std::string HdPbrtCamera::GetLensFile() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    return _lensFile;
+}
+
+std::string HdPbrtCamera::GetApertureShape() const
+{
+    std::lock_guard<std::mutex> l(_mutex);
+    return _aperture;
 }
 
 HdTimeSampleArray<GfMatrix4d, 4> HdPbrtCamera::GetTransformSamples() const

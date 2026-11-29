@@ -187,8 +187,22 @@ void HdPbrtRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             lens.lensRadius = cam->GetFocalLength() / (2.f * cam->GetFStop());
             lens.focusDistance = cam->GetFocusDistance();
         }
-        if (auto *pcam = dynamic_cast<HdPbrtCamera const *>(cam))
+        if (auto *pcam = dynamic_cast<HdPbrtCamera const *>(cam)) {
             lens.sensor = pcam->GetSensorParams();
+            // GPUPLAN L6.5: a real lens. USD's lens values are in tenths of a
+            // scene unit (mm in a cm scene; taken as mm here); the film is the
+            // camera's horizontal aperture at the image's aspect.
+            if (!ortho && !(lens.lensFile = pcam->GetLensFile()).empty()) {
+                lens.aperture = pcam->GetApertureShape();
+                lens.fStop = cam->GetFStop();
+                lens.focalLengthMm = 10.f * cam->GetFocalLength();
+                lens.focusDistance = cam->GetFocusDistance() > 0.f ? cam->GetFocusDistance() : 10.f;
+                const float hAp = 10.f * cam->GetHorizontalAperture();
+                const float aspect = float(dw.GetHeight()) / std::max(1, dw.GetWidth());
+                lens.filmDiagonalMm = hAp * std::sqrt(1.f + aspect * aspect);
+                lens.lensRadius = 0.f;  // the lens file replaces the thin lens
+            }
+        }
         if (debug)
             fprintf(stderr, "hdPbrt camera %s: fStop %g focusDistance %g focalLength %g -> "
                             "lensradius %g\n",
