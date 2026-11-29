@@ -17,8 +17,5 @@ cam.GetAttribute('pbrt:lensFile').Set(Sdf.AssetPath(''))
 cam.CreateAttribute('pbrt:sensor', Sdf.ValueTypeNames.Token).Set('film')
 cam.CreateAttribute('pbrt:filmStock', Sdf.ValueTypeNames.String).Set(stock)
 cam.CreateAttribute('pbrt:filmExposure', Sdf.ValueTypeNames.Float).Set(ev)
-# no depth of field: USD lens values are tenths of a scene unit, so focalLength
-# 50 in this meters scene is a 5 m lens per the spec
-cam.GetAttribute('fStop').Set(0.0)
 st.GetRootLayer().Save()
 print('wrote', out)

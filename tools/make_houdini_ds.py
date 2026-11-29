@@ -120,7 +120,8 @@ CAMERA_SETTINGS = [
      'A pbrt lens file (tools/lens/prescription2pbrt.py writes them): renders through the real '
      'lens (pbrt realistic camera) with the camera\'s f-stop and focus distance; the lens sets '
      'the focal length (USD\'s is ignored), the film size is the camera\'s aperture. '
-     'The scene must be in meters.'),
+     'The scene must be in meters; as USD specifies, focal length and apertures are in tenths of '
+     'a scene unit (50 mm = 0.5).'),
     ('pbrt:apertureShape', 'Aperture Shape', 'string', 'circular', None, 'Lens',
      'Bokeh shape: circular, pentagon, star, square, gaussian, or an image file.'),
 ]

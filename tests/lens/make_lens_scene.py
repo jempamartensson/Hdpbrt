@@ -45,7 +45,9 @@ UsdGeom.XformCommonAPI(sun).SetRotate((-50, 30, 0))
 UsdLux.DomeLight.Define(stage, '/World/sky').CreateIntensityAttr(0.3)
 
 cam = UsdGeom.Camera.Define(stage, '/World/cam')
-cam.CreateFocalLengthAttr(50); cam.CreateHorizontalApertureAttr(36); cam.CreateVerticalApertureAttr(24)
+# USD lens units are tenths of a scene unit: in this meters scene a 50 mm lens on
+# 36 x 24 mm film is 0.5 / 0.36 / 0.24
+cam.CreateFocalLengthAttr(0.5); cam.CreateHorizontalApertureAttr(0.36); cam.CreateVerticalApertureAttr(0.24)
 cam.CreateFStopAttr(fstop); cam.CreateFocusDistanceAttr(2.0)
 UsdGeom.XformCommonAPI(cam).SetTranslate((0, 0.5, 2.0))
 cam.GetPrim().CreateAttribute('pbrt:lensFile', Sdf.ValueTypeNames.Asset).Set(Sdf.AssetPath(lens))

@@ -190,15 +190,17 @@ void HdPbrtRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         if (auto *pcam = dynamic_cast<HdPbrtCamera const *>(cam)) {
             lens.sensor = pcam->GetSensorParams();
             lens.filmExposure = pcam->GetFilmExposure();
-            // GPUPLAN L6.5: a real lens. USD's lens values are in tenths of a
-            // scene unit (mm in a cm scene; taken as mm here); the film is the
+            // GPUPLAN L6.5: a real lens. Per the USD spec, focal length and
+            // apertures are tenths of a scene unit (Hydra hands them over in
+            // scene units); lens files and pbrt's realistic camera are metric and
+            // need a meters scene, so 1 scene unit = 1000 mm. The film is the
             // camera's horizontal aperture at the image's aspect.
             if (!ortho && !(lens.lensFile = pcam->GetLensFile()).empty()) {
                 lens.aperture = pcam->GetApertureShape();
                 lens.fStop = cam->GetFStop();
-                lens.focalLengthMm = 10.f * cam->GetFocalLength();
+                lens.focalLengthMm = 1000.f * cam->GetFocalLength();
                 lens.focusDistance = cam->GetFocusDistance() > 0.f ? cam->GetFocusDistance() : 10.f;
-                const float hAp = 10.f * cam->GetHorizontalAperture();
+                const float hAp = 1000.f * cam->GetHorizontalAperture();
                 const float aspect = float(dw.GetHeight()) / std::max(1, dw.GetWidth());
                 lens.filmDiagonalMm = hAp * std::sqrt(1.f + aspect * aspect);
                 lens.lensRadius = 0.f;  // the lens file replaces the thin lens

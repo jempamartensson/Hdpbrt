@@ -123,7 +123,8 @@ with pbrt's realistic camera: the camera's fStop (pbrt finds the stop size for i
 focusDistance, the film size from its horizontal aperture, brightness normalized to a pinhole
 at the film centre (exposure stays USD's), so vignetting, distortion and bokeh are the lens's.
 The lens sets the focal length (USD's focalLength is ignored; pbrt warns past 5%), and the scene
-must be in meters. `pbrt:apertureShape`: circular, pentagon, star, square, gaussian or an image.
+must be in meters. As USD specifies, focal length and apertures are in tenths of a scene unit
+(a 50 mm lens on 36 x 24 mm film is 0.5 / 0.36 / 0.24 in a meters scene; the thin lens too). `pbrt:apertureShape`: circular, pentagon, star, square, gaussian or an image.
 Lens files can carry dispersion (Abbe or Sellmeier per glass), even aspheric surfaces and
 internal-focus tables (format in `docs/BUILD_NOTES.md`); `tools/lens/prescription2pbrt.py`
 converts a patent/book table or a Zemax `.zmx` file, with a glass catalogue
