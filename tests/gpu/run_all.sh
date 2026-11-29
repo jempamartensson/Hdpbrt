@@ -1,0 +1,75 @@
+#!/bin/bash
+# GPUPLAN H6: build the CPU and HIP pbrt binaries and run section 4 of
+# GPUPLAN.md (volpath vs CPU wavefront, then CPU wavefront vs pbrt-hip --gpu).
+# Run it after every pbrt patch that touches shared code.
+#
+#   tests/gpu/run_all.sh
+#
+# Variables (defaults for this machine):
+#   ROOT       the pbrt_hydra work tree            (~/dev/pbrt_hydra)
+#   CPU_BUILD  CPU pbrt build dir                  ($ROOT/build/pbrt)
+#   HIP_BUILD  HIP pbrt build dir (pbrt-hip)       ($ROOT/build/pbrt-hip)
+#   WORK       scenes.txt and results              ($ROOT/gpu_work)
+#   OUT        this run's renders and report       ($WORK/run_<date>)
+#   SPP        samples per pixel                   (64)
+#   J          build jobs                          (8)
+#   NOBUILD=1  skip building
+# Scenes come from $WORK/scenes.txt (tests/gpu/collect_scenes.sh makes it; it
+# needs Houdini's hython). Exit status: 0 when both comparisons pass.
+set -uo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+ROOT=${ROOT:-$HOME/dev/pbrt_hydra}
+CPU_BUILD=${CPU_BUILD:-$ROOT/build/pbrt}
+HIP_BUILD=${HIP_BUILD:-$ROOT/build/pbrt-hip}
+WORK=${WORK:-$ROOT/gpu_work}
+OUT=${OUT:-$WORK/run_$(date +%Y%m%d-%H%M)}
+SPP=${SPP:-64}
+J=${J:-8}
+CAP="systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0"
+mkdir -p "$OUT"
+report="$OUT/report.txt"
+: > "$report"
+say() { echo "$*" | tee -a "$report"; }
+status=0
+
+if [ "${NOBUILD:-0}" != 1 ]; then
+  say "== build"
+  $CAP ninja -C "$CPU_BUILD" -j"$J" pbrt_exe > "$OUT/build_cpu.log" 2>&1 ||
+    { say "CPU build FAILED (build_cpu.log)"; exit 1; }
+  $CAP ninja -C "$HIP_BUILD" -j"$J" pbrt_exe pbrt_test > "$OUT/build_hip.log" 2>&1 ||
+    { say "HIP build FAILED (build_hip.log)"; exit 1; }
+  say "builds OK ($(grep -c 'warning:' "$OUT/build_cpu.log" "$OUT/build_hip.log" | paste -sd' '))"
+fi
+
+say "== GPU self-test"
+if "$HIP_BUILD/pbrt_test" --test-filter 'GPUBackend*' > "$OUT/selftest.log" 2>&1; then
+  say "$(grep -m1 'fill' "$OUT/selftest.log")"
+else
+  say "GPU self-test FAILED (selftest.log)"; status=1
+fi
+
+if [ ! -s "$WORK/scenes.txt" ]; then
+  say "== collect scenes"
+  OUT="$WORK" "$here/collect_scenes.sh" > "$OUT/collect.log" 2>&1 ||
+    { say "scene collection FAILED (collect.log)"; exit 1; }
+fi
+say "scenes: $(wc -l < "$WORK/scenes.txt")"
+
+# Both comparisons share $OUT, so the CPU wavefront renders are reused.
+say "== volpath vs CPU wavefront"
+python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref volpath --test wavefront \
+  --pbrt "$CPU_BUILD/pbrt" --spp "$SPP" --aovs > "$OUT/wavefront.log" 2>&1
+say "$(tail -1 "$OUT/wavefront.log")"
+grep -E " (FAIL|ERROR) " "$OUT/wavefront.log" | cut -c1-160 | tee -a "$report"
+grep -q " 0 fail, 0 error" "$OUT/wavefront.log" || status=1
+
+say "== CPU wavefront vs GPU"
+python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref wavefront --test gpu \
+  --pbrt "$CPU_BUILD/pbrt" --pbrt-test "$HIP_BUILD/pbrt-hip" --spp "$SPP" --aovs \
+  --aov-tol 0.002 --depth-tol 1e-3 > "$OUT/gpu.log" 2>&1
+say "$(tail -1 "$OUT/gpu.log")"
+grep -E " (FAIL|ERROR) " "$OUT/gpu.log" | cut -c1-160 | tee -a "$report"
+grep -q " 0 fail, 0 error" "$OUT/gpu.log" || status=1
+
+say "== $([ $status = 0 ] && echo PASS || echo FAIL) ($OUT)"
+exit $status

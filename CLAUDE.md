@@ -693,6 +693,9 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   line (`PbrtSession::Start` extra args). CPU only until a GPU build exists (HWPLAN.md).
   Checked in the live viewport (wavefront): image, no-dome alpha, all 7 vp_pick.py picks.
   `tests/gpu/compare_backends.py --aovs` compares depth/ids/coverage between integrators.
+  `tests/gpu/run_all.sh` builds the CPU and HIP binaries and runs both comparisons (volpath vs
+  CPU wavefront, CPU wavefront vs GPU); run it after any pbrt patch touching shared code. No CI
+  runner is set up.
 - Per-object dicing (2026-11-27, hdPbrt only): constant primvars `pbrt:dicingRate` /
   `pbrt_dicingRate` (pixels, over the render setting), `karma:object:dicingquality` (divides
   the rate, min 0.01; Karma's meaning: 2 = twice as fine) and `pbrt:dicingMaxTriangles` /
