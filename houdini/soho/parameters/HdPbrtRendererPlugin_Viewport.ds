@@ -120,6 +120,19 @@
     }
 
     parm {
+        name    "xn__pbrtsplatIntensity_c5a"
+        label   "Splat Intensity"
+        type    float
+        size    1
+        default { 1.0 }
+        range   { 0.0 10.0 }
+        help    "Multiplies the radiance of Gaussian splat captures (UsdVol ParticleField3DGaussianSplat), for matching their exposure to the CG."
+        parmtag { "spare_category" "Integrator" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+
+    parm {
         name    "xn__pbrtdenoise_xta"
         label   "Denoise"
         type    toggle

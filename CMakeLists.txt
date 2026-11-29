@@ -29,6 +29,7 @@ add_library(hdPbrt SHARED
   hdPbrt/curves.cpp
   hdPbrt/points.cpp
   hdPbrt/implicit.cpp
+  hdPbrt/splats.cpp
   hdPbrt/subdiv.cpp
   hdPbrt/volume.cpp
   hdPbrt/camera.cpp

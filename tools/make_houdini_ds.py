@@ -38,6 +38,9 @@ SETTINGS = [
      'Integrator', "pbrt's integrator. volpath handles media, light linking and all hdPbrt features."),
     ('pbrt:regularize', 'Regularize BSDFs', 'bool', False, None, 'Integrator',
      'Roughen near-specular BSDFs after the first diffuse bounce (fewer caustic fireflies, biased).'),
+    ('pbrt:splatIntensity', 'Splat Intensity', 'float', 1.0, (0.0, 10.0), 'Integrator',
+     'Multiplies the radiance of Gaussian splat captures (UsdVol ParticleField3DGaussianSplat), '
+     'for matching their exposure to the CG.'),
     ('pbrt:denoise', 'Denoise', 'bool', False, None, 'Integrator',
      'Denoise the finished image with OpenImageDenoise (albedo and normal from the first hit). '
      'The viewport shows the noisy image while it refines and the denoised one when done.'),

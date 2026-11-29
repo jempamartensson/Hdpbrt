@@ -58,6 +58,7 @@ PXR_NAMESPACE_OPEN_SCOPE
     ((threads, "pbrt:threads"))                 \
     ((regularize, "pbrt:regularize"))           \
     ((denoise, "pbrt:denoise"))                 \
+    ((splatIntensity, "pbrt:splatIntensity"))   \
     ((depthOfField, "pbrt:depthOfField"))       \
     ((motionBlur, "pbrt:motionBlur"))           \
     ((xformSamples, "pbrt:xformSamples"))       \
@@ -561,6 +562,31 @@ private:
     std::vector<std::string> _shapes;  // one sphere per point, object space
     std::vector<int> _pointIndex;      // per sphere: its point (shape primvars)
     size_t _numPoints = 0;
+};
+
+// ---------------------------------------------------------------------------
+// UsdVol 3D Gaussian splats (Hydra particleField) as pbrt "hdpbrtgaussians"
+// (splats.cpp, GPUPLAN L5).
+class HdPbrtParticleField final : public HdRprim, public HdPbrtGeom {
+public:
+    HdPbrtParticleField(SdfPath const &id, HdPbrtRenderDelegate *delegate);
+    ~HdPbrtParticleField() override;
+    HdDirtyBits GetInitialDirtyBitsMask() const override;
+    void Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam,
+              HdDirtyBits *dirtyBits, TfToken const &reprToken) override;
+    void Finalize(HdRenderParam *renderParam) override;
+    TfTokenVector const &GetBuiltinPrimvarNames() const override;
+
+protected:
+    HdRprim const &_Prim() const override { return *this; }
+    std::string _Shapes(std::string const &extra) const override;
+    HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override { return bits; }
+    void _InitRepr(TfToken const &reprToken, HdDirtyBits *dirtyBits) override {}
+
+private:
+    void _SyncSplats(HdSceneDelegate *sd);
+    std::string _file;  // binary splat file (pbrt shapes.cpp has the format)
+    size_t _count = 0;
 };
 
 // ---------------------------------------------------------------------------

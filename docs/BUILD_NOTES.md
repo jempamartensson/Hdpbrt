@@ -20,7 +20,7 @@ pieces (render buffer, instancer, implicit-surface scene index plugin) from USD'
 - **Render settings** (Houdini: Render Settings LOP custom attributes or viewport delegate
   options; Blender: the add-on panel): `pbrt:pixelSamples` (256), `pbrt:maxDepth` (5),
   `pbrt:integrator` (volpath), `pbrt:sampler` (zsobol), `pbrt:threads` (0 = all but two),
-  `pbrt:regularize`, `pbrt:denoise` (false; OpenImageDenoise), `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
+  `pbrt:regularize`, `pbrt:denoise` (false; OpenImageDenoise), `pbrt:splatIntensity` (1), `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
   `pbrt:exportPath` (also write the .pbrt scene there).
 - **Husk:** not testable here: the Apprentice licence refuses third-party delegates in husk.
 
@@ -303,6 +303,26 @@ OIDN 2.5.1's HIP device supports gfx1151: 640x400 in 0.018 s (CPU device 0.040 s
 `HDPBRT_DUMP_AOVS`, pbrt also writes `<image>.albedo.pfm`, `.normal.pfm` and (denoising)
 `.noisy.pfm`. test_scene at 4 spp: relative MSE against 1024 spp 0.204 -> 0.0052 (39x), mean
 within 0.1%; refraction through glass is blurred (first-hit guides).
+
+## Gaussian splats (GPUPLAN L5)
+
+`UsdVolParticleField3DGaussianSplat` (Hydra prim type `particleField`, schema in Houdini's USD
+26.05) becomes pbrt's `"hdpbrtgaussians"` shape: the delegate writes positions, orientations,
+scales (standard deviations), opacities and SH coefficients (float or half) to a binary file in
+the render's temp directory (format in pbrt's shapes.cpp). Each splat is a BVH primitive bounded
+by its 3-sigma ellipsoid; a ray stops at the peak response with probability
+alpha = min(0.99, opacity exp(-q/2)) (3DGS's cut-offs: 3 sigma, alpha >= 1/255), hashed from the
+ray and the splat, which equals 3DGS front-to-back blending in expectation; shadow rays get
+prod(1 - alpha). A hit adds the SH radiance (+0.5, clamped, display sRGB decoded, Bradford to the
+working space, times `pbrt:splatIntensity`) and ends the path: no BSDF, no light sampling.
+SH is evaluated in the capture's frame (OpenUSD's hdParticleField ignores the prim's rotation).
+Volpath, CPU wavefront and HIP (CPUAggregate) handle them; not inside media in wavefront, not in
+the other pbrt integrators. Checks (tests/splats/make_splat_scene.py): one splat's profile vs
+the analytic Gaussian (centre 0.1%, profile 2%), two-splat blend 0.6%, SH direction exact,
+shadow transmittance 0.745/0.498/0.0088 vs 0.75/0.5/0.01; wavefront = volpath, GPU within 0.05%;
+vs hdParticleField (screen-space splatting) on the splats-only scene: display values 0.02 apart
+inside the silhouette (pbrt slightly brighter). Section 4 collects `gen_splat_scene` and
+`gen_splats_only`.
 
 ## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
 

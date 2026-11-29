@@ -77,7 +77,8 @@ Material Builder graph, to compare; default off), `pbrt:exportPath`,
 an AMD GPU), `pbrt:gpuDevice` (-1: automatic, prefers a discrete GPU),
 `pbrt:denoise` (OpenImageDenoise on the finished image, with albedo and normal from the first
 hit; default off; the viewport shows the noisy image while it refines; refraction through
-glass gets blurred, since the guides come from the glass surface).
+glass gets blurred, since the guides come from the glass surface),
+`pbrt:splatIntensity` (multiplies Gaussian splat radiance, default 1).
 
 Environment: `HDPBRT_PBRT_EXECUTABLE`, `HDPBRT_TMPDIR`, `HDPBRT_KEEP_TMP=1`,
 `HDPBRT_DEVICE=cpu|gpu` (overrides `pbrt:device`), `HDPBRT_OIDN_DEVICE=cpu|hip|default`
@@ -89,6 +90,8 @@ kernels, default `~/.cache/hdpbrt/hiprt`), `HDPBRT_HIPRT=0` (GPU traversal witho
 ## Supported
 
 Meshes (catmullClark/loop subdivision with OpenSubdiv, creases, holes), implicit shapes,
+3D Gaussian splat captures (`UsdVolParticleField3DGaussianSplat`: semi-transparent emitters that
+occlude and shadow CG and show in its reflections; they don't receive CG light),
 basis curves (bspline, bezier, catmullRom, linear; tubes or ribbons), points (spheres),
 point instancers, volumes (OpenVDB fields as a pbrt NanoVDB medium); UsdPreviewSurface and MaterialX standard_surface /
 open_pbr_surface (mapped to pbrt conductor, dielectric or coateddiffuse) with image textures

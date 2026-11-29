@@ -312,6 +312,13 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    normal guides) and `"bool hdpbrtdenoise"` (OIDN RT filter in WriteImage; file and final display
    update denoised; `HDPBRT_OIDN_DEVICE`); optional `PBRT_OIDN_PATH` (default
    `src/oidn-2.5.1.x86_64.linux`). Delegate setting `pbrt:denoise`.
+57. Gaussian splats (GPUPLAN L5): shape `"hdpbrtgaussians"` (binary splat file, format in
+   shapes.cpp; stochastic acceptance alpha = min(0.99, opacity exp(-q/2)) hashed from the ray;
+   emission-only hits via `SurfaceInteraction::hdpbrtSplatCS/RGB`, handled in volpath and in
+   `CPUAggregate::IntersectClosest` for wavefront/HIP). Delegate rprim `HdPbrtParticleField`
+   (splats.cpp, prim type particleField), `pbrt:splatIntensity`. Also: tracked-memory
+   deallocation of unknown pointers is a LOG_FATAL (an intermittent GPU crash there, 2/~100 runs
+   of mat_open_pbr--glass on 2026-11-29, not reproduced since).
 
 ## Done in the 2026-11-22 session
 

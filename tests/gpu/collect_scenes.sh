@@ -56,8 +56,10 @@ $HYTHON "$tests/instanced_lights/make_instanced_lights_scene.py" "$gen" 100 > /d
 $HYTHON "$tests/displacement/make_displacement_scene.py" "$gen" "$(command -v imgtool || echo imgtool)" > /dev/null 2>&1
 $HYTHON "$tests/displacement/make_procedural_scene.py" "$gen" "$(command -v imgtool || echo imgtool)" > /dev/null 2>&1
 $HYTHON "$tests/displacement/make_primvar_motion_scene.py" "$gen" > /dev/null 2>&1
+$HYTHON "$tests/splats/make_splat_scene.py" "$gen/splat_scene.usda" > /dev/null    # L5
+$HYTHON "$tests/splats/make_splat_scene.py" "$gen/splats_only.usda" --splats-only > /dev/null
 for s in primvars curves_points inputs_pv instance_primvars instanced_lights_100 displacement \
-         procedural primvar_motion; do
+         procedural primvar_motion splat_scene splats_only; do
   [ -f "$gen/$s.usda" ] && collect "gen_$s" "$gen/$s.usda" rs || echo "not generated: $s"
 done
 
@@ -86,6 +88,9 @@ done
 sed -i 's|^\(terminator_scene .*\)$|\1 spp=1024|; s|^\(implicit_scene .*\)$|\1 spp=256|; s|^\(pyro_f[0-9] .*\)$|\1 spp=256|; s|^\(volume_scene .*\)$|\1 aovs=stat|' "$list"
 # First hits through media or thin walls (compare_backends.py aovs=stat).
 sed -i 's|^\(mat_pbr--anisotropic_vdf_volume_only .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--soapbubble .*\)$|\1 aovs=stat|; s|^\(mat_standard_surface--input_thin_walled .*\)$|\1 aovs=stat|; s|^\(mat_open_pbr--feature_opacity .*\)$|\1 aovs=stat|' "$list"
+# Gaussian splats: stochastic acceptance hashed from the ray, so ulp-different GPU
+# camera rays pick other splats in a few percent of pixels (as feature_opacity).
+sed -i 's|^\(gen_splat_scene .*\)$|\1 aovs=stat|; s|^\(gen_splats_only .*\)$|\1 aovs=stat|' "$list"
 # Coverage (alpha) is only recorded without a dome: a no-dome variant of
 # curves_points for the --aovs check.
 cp_scene=$(awk '$1 == "curves_points" {print $2}' "$list")

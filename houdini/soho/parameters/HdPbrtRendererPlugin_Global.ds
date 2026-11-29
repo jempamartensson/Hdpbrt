@@ -212,6 +212,32 @@
     }
 
     parm {
+        name    "xn__pbrtsplatIntensity_control_djb"
+        label   "Splat Intensity"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'float')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtsplatIntensity_c5a"
+        label   "Splat Intensity"
+        type    float
+        size    1
+        default { 1.0 }
+        range   { 0.0 10.0 }
+        help    "Multiplies the radiance of Gaussian splat captures (UsdVol ParticleField3DGaussianSplat), for matching their exposure to the CG."
+        parmtag { "spare_category" "Integrator" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+        disablewhen "{ xn__pbrtsplatIntensity_control_djb == block } { xn__pbrtsplatIntensity_control_djb == none }"
+    }
+
+    parm {
         name    "xn__pbrtdenoise_control_y6a"
         label   "Denoise"
         type    string

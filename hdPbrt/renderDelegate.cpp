@@ -77,7 +77,7 @@ std::string HdPbrt_Rgb(const GfVec3f &c)
 static const TfTokenVector _supportedRprims = {
     HdPrimTypeTokens->mesh,   HdPrimTypeTokens->basisCurves, HdPrimTypeTokens->points,
     HdPrimTypeTokens->volume, HdPrimTypeTokens->sphere,      HdPrimTypeTokens->cylinder,
-    HdPrimTypeTokens->cone,   HdPrimTypeTokens->capsule};
+    HdPrimTypeTokens->cone,   HdPrimTypeTokens->capsule,     TfToken("particleField")};
 static const TfTokenVector _supportedSprims = {
     HdPrimTypeTokens->camera,      HdPrimTypeTokens->material,
     HdPrimTypeTokens->distantLight, HdPrimTypeTokens->sphereLight,
@@ -118,6 +118,7 @@ void HdPbrtRenderDelegate::_Init()
     add("Threads (0 = all but two)", HdPbrtSettingsTokens->threads, VtValue(0));
     add("Regularize BSDFs", HdPbrtSettingsTokens->regularize, VtValue(false));
     add("Denoise", HdPbrtSettingsTokens->denoise, VtValue(false));
+    add("Splat Intensity", HdPbrtSettingsTokens->splatIntensity, VtValue(1.0f));
     add("Depth of Field (camera fStop / focusDistance)", HdPbrtSettingsTokens->depthOfField,
         VtValue(true));
     add("Motion Blur (camera shutter)", HdPbrtSettingsTokens->motionBlur, VtValue(true));
@@ -323,6 +324,8 @@ HdRprim *HdPbrtRenderDelegate::CreateRprim(TfToken const &typeId, SdfPath const 
         return new HdPbrtCurves(rprimId, this);
     if (typeId == HdPrimTypeTokens->points)
         return new HdPbrtPoints(rprimId, this);
+    if (typeId == TfToken("particleField"))  // GPUPLAN L5: Gaussian splats
+        return new HdPbrtParticleField(rprimId, this);
     if (typeId == HdPrimTypeTokens->volume)
         return new HdPbrtVolume(rprimId, this);
     if (typeId == HdPrimTypeTokens->sphere || typeId == HdPrimTypeTokens->cylinder ||
