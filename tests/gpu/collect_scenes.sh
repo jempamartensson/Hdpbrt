@@ -93,6 +93,8 @@ sed -i 's|^\(mat_pbr--anisotropic_vdf_volume_only .*\)$|\1 aovs=stat|; s|^\(mat_
 # Gaussian splats: stochastic acceptance hashed from the ray, so ulp-different GPU
 # camera rays pick other splats in a few percent of pixels (as feature_opacity).
 sed -i 's|^\(gen_splat_scene .*\)$|\1 aovs=stat|; s|^\(gen_splats_only .*\)$|\1 aovs=stat|' "$list"
+# The film scene's small bright emitters make the 64-spp noise floor unstable between seed pairs.
+sed -i 's|^\(gen_film_scene .*\)$|\1 spp=256|' "$list"
 # Coverage (alpha) is only recorded without a dome: a no-dome variant of
 # curves_points for the --aovs check.
 cp_scene=$(awk '$1 == "curves_points" {print $2}' "$list")

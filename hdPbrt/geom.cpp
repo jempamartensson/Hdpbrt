@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Shared by the geometry rprims (mesh, curves, points).
 #include "hdPbrt.h"
+#include "pxr/usd/sdf/assetPath.h"
 #include "pxr/base/gf/transform.h"
 #include "pxr/base/gf/rotation.h"
 #include "pxr/base/gf/quatd.h"
@@ -18,6 +19,8 @@ PXR_NAMESPACE_OPEN_SCOPE
 TF_DEFINE_PRIVATE_TOKENS(_tokens, (displayColor)(displayOpacity)
                          ((pbrtIrReflectance, "pbrt:irReflectance"))
                          ((pbrtIrReflectanceSop, "pbrt_irReflectance"))
+                         ((pbrtReflSpectrum, "pbrt:reflectanceSpectrum"))
+                         ((pbrtReflSpectrumSop, "pbrt_reflectanceSpectrum"))
                          ((pbrtDicingRate, "pbrt:dicingRate"))
                          ((pbrtDicingRateSop, "pbrt_dicingRate"))
                          ((pbrtDicingMaxTriangles, "pbrt:dicingMaxTriangles"))
@@ -309,6 +312,22 @@ void HdPbrtGeom::_SyncDisplayColor(HdSceneDelegate *sd)
     HdPbrtPrimvar ir = HdPbrt_FindPrimvar(
         sd, id, {_tokens->pbrtIrReflectance, _tokens->pbrtIrReflectanceSop});
     const float irRefl = ir.valid ? _Scalar(ir.value, -1.f) : -1.f;
+    // GPUPLAN L9.2: measured reflectance per object (a constant string or asset primvar).
+    std::string reflSpec;
+    HdPbrtPrimvar rs = HdPbrt_FindPrimvar(sd, id, {_tokens->pbrtReflSpectrum, _tokens->pbrtReflSpectrumSop});
+    if (rs.valid) {
+        VtValue v = rs.value;
+        if (v.IsHolding<VtStringArray>() && !v.UncheckedGet<VtStringArray>().empty())
+            reflSpec = v.UncheckedGet<VtStringArray>()[0];
+        else if (v.IsHolding<std::string>())
+            reflSpec = v.UncheckedGet<std::string>();
+        else if (v.IsHolding<SdfAssetPath>())
+            reflSpec = v.UncheckedGet<SdfAssetPath>().GetResolvedPath().empty()
+                           ? v.UncheckedGet<SdfAssetPath>().GetAssetPath()
+                           : v.UncheckedGet<SdfAssetPath>().GetResolvedPath();
+        else if (v.IsHolding<VtArray<SdfAssetPath>>() && !v.UncheckedGet<VtArray<SdfAssetPath>>().empty())
+            reflSpec = v.UncheckedGet<VtArray<SdfAssetPath>>()[0].GetResolvedPath();
+    }
     // Per-object dicing for displacement: pbrt:dicingRate (pixels) overrides
     // the render setting; Karma's dicing quality divides it (2 = twice as fine).
     auto scalar = [&](std::vector<TfToken> const &names) {
@@ -321,6 +340,7 @@ void HdPbrtGeom::_SyncDisplayColor(HdSceneDelegate *sd)
         scalar({_tokens->pbrtDicingMaxTriangles, _tokens->pbrtDicingMaxTrianglesSop});
     std::lock_guard<std::mutex> lock(_mutex);
     _irReflectance = irRefl;
+    _reflectanceSpectrum = reflSpec;
     _dicingRate = diceRate;
     _dicingQuality = diceQuality;
     _dicingMaxTriangles = diceMaxTris > 0 ? (int)std::min(diceMaxTris, 2e9f) : -1;
@@ -537,7 +557,7 @@ void HdPbrtGeom::Write(std::ostream &os, HdRenderIndex &index,
                << " \"spectrum\" \"hdpbrtprimvar\" \"string primvar\" \"displayColor\"\n";
     }
     std::string matLine = HdPbrt_MaterialLine(mat, _hasDisplayColor ? &_displayColor : nullptr,
-                                              _irReflectance, displayColorTex);
+                                              _irReflectance, displayColorTex, _reflectanceSpectrum);
     // Transmissive materials with an interior medium (pbrt's volpath).
     if (!mat.mediumName.empty())
         matLine += "  MediumInterface " + HdPbrt_Quote(mat.mediumName) + " \"\"\n";

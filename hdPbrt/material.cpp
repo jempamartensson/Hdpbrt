@@ -10,6 +10,8 @@
 // Base color and roughness can come from image textures (UsdUVTexture,
 // MaterialX image/tiledimage). Opacity becomes the shape's alpha (cut-out).
 #include "hdPbrt.h"
+#include <sstream>
+#include <fstream>
 
 #include "pxr/imaging/hd/sceneDelegate.h"
 #include "pxr/usd/sdf/assetPath.h"
@@ -34,12 +36,56 @@ HdPbrtMaterialDesc HdPbrt_DefaultMaterial()
 
 const char *const HdPbrt_DisplayColorTexture = "hdpbrt_displayColor";
 
+// GPUPLAN L9.2: a measured reflectance CSV (wavelength_nm,reflectance; '#'
+// comments, an optional header row) as pbrt's inline spectrum, clamped to [0, 1].
+static std::string _SpectrumParam(const std::string &path)
+{
+    std::ifstream in(path);
+    if (!in) {
+        TF_WARN("hdPbrt: pbrt:reflectanceSpectrum %s: can't read; using the base colour",
+                path.c_str());
+        return {};
+    }
+    std::ostringstream os;
+    os.imbue(std::locale::classic());
+    std::string line;
+    int n = 0;
+    while (std::getline(in, line)) {
+        line = line.substr(0, line.find('#'));
+        for (char &c : line)
+            if (c == ',' || c == ';' || c == '\t')
+                c = ' ';
+        std::istringstream is(line);
+        is.imbue(std::locale::classic());
+        double l, v;
+        if (!(is >> l >> v))
+            continue;
+        os << " " << l << " " << std::min(std::max(v, 0.0), 1.0);
+        ++n;
+    }
+    if (n < 2) {
+        TF_WARN("hdPbrt: pbrt:reflectanceSpectrum %s: no wavelength_nm,reflectance rows",
+                path.c_str());
+        return {};
+    }
+    return " \"spectrum reflectance\" [" + os.str() + " ]";
+}
+
 std::string HdPbrt_MaterialLine(const HdPbrtMaterialDesc &m, const GfVec3f *displayColor,
-                                float irReflectance, const std::string &displayColorTexture)
+                                float irReflectance, const std::string &displayColorTexture,
+                                const std::string &reflectanceSpectrum)
 {
     std::ostringstream os;
     os << "Material " << HdPbrt_Quote(m.type);
-    if (m.type != "dielectric" && m.writeReflectance) {
+    const std::string &specFile =
+        !reflectanceSpectrum.empty() ? reflectanceSpectrum : m.reflectanceSpectrum;
+    const std::string spec = (m.type != "dielectric" && m.writeReflectance && !specFile.empty() &&
+                              m.baseColorTexture.empty())
+                                 ? _SpectrumParam(specFile)
+                                 : std::string();
+    if (!spec.empty())
+        os << spec;
+    else if (m.type != "dielectric" && m.writeReflectance) {
         if (!m.baseColorTexture.empty())
             os << " \"texture reflectance\" " << HdPbrt_Quote(m.baseColorTexture);
         else if (m.baseColorFromPrimvar && !displayColorTexture.empty())
@@ -1964,6 +2010,15 @@ HdPbrtMaterialDesc HdPbrtMaterial::_Build(VtValue const &res) const
         for (auto const &kv : res.UncheckedGet<HdMaterialNetworkMap>().map)
             for (auto const &node : kv.second.nodes)
                 for (auto const &p : node.parameters) {
+                    if (p.first == "pbrt:reflectanceSpectrum") {  // GPUPLAN L9.2
+                        if (p.second.IsHolding<SdfAssetPath>()) {
+                            const SdfAssetPath &a = p.second.UncheckedGet<SdfAssetPath>();
+                            result.reflectanceSpectrum =
+                                a.GetResolvedPath().empty() ? a.GetAssetPath() : a.GetResolvedPath();
+                        } else if (p.second.IsHolding<std::string>())
+                            result.reflectanceSpectrum = p.second.UncheckedGet<std::string>();
+                        continue;
+                    }
                     float f;
                     if (p.second.IsHolding<float>()) f = p.second.UncheckedGet<float>();
                     else if (p.second.IsHolding<double>()) f = (float)p.second.UncheckedGet<double>();

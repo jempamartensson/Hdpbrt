@@ -328,6 +328,10 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `hdpbrtfilmilluminant` CCT; neutral at the reference light reads its luminance). Delegate:
    camera `pbrt:sensor film`, `pbrt:filmStock`, `pbrt:filmExposure`; tools/filmsim (post, OCIO,
    spektrafilm importer: data local only, never in this repo, see data/film/README.md).
+60. Camera sensors (GPUPLAN L8): `"string sensor" "hdpbrttable"` (`hdpbrtsensorfile` CSV, `# exposure_k:`),
+   `"bool hdpbrtrawsensor"` for named/table sensors, tabulated wavelength pdf for raw/band/film
+   sensors (`SampledWavelengths::HdPbrtSampleTabulated`). Delegate: `pbrt:sensor` named/table,
+   `pbrt:sensorFile`, `pbrt:rawSensor`; tools/camera/compare_raw.py.
 
 ## Done in the 2026-11-22 session
 

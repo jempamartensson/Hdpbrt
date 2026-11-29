@@ -29,8 +29,26 @@
             "cie1931" "cie1931"
             "bands" "bands"
             "film" "film"
+            "table" "table"
+            "canon_eos_100d" "canon_eos_100d"
+            "canon_eos_1dx_mkii" "canon_eos_1dx_mkii"
+            "canon_eos_200d" "canon_eos_200d"
+            "canon_eos_200d_mkii" "canon_eos_200d_mkii"
+            "canon_eos_5d" "canon_eos_5d"
+            "canon_eos_5d_mkii" "canon_eos_5d_mkii"
+            "canon_eos_5d_mkiii" "canon_eos_5d_mkiii"
+            "canon_eos_5d_mkiv" "canon_eos_5d_mkiv"
+            "canon_eos_5ds" "canon_eos_5ds"
+            "canon_eos_m" "canon_eos_m"
+            "hasselblad_l1d_20c" "hasselblad_l1d_20c"
+            "nikon_d810" "nikon_d810"
+            "nikon_d850" "nikon_d850"
+            "sony_ilce_6400" "sony_ilce_6400"
+            "sony_ilce_7m3" "sony_ilce_7m3"
+            "sony_ilce_7rm3" "sony_ilce_7rm3"
+            "sony_ilce_9" "sony_ilce_9"
         }
-        help    "cie1931: a color camera (the image in the working color space). bands: the image's R, G and B are three Gaussian spectral responses in nm (360-1100), written raw: infrared false color (default bands), monochrome infrared (three equal bands), ..."
+        help    "cie1931: a color camera (the image in the working color space). bands: the image's R, G and B are three Gaussian spectral responses in nm (360-1100), written raw: infrared false color (default bands), monochrome infrared (three equal bands), ... film: a film stock's layer exposures (pbrt:filmStock). table: measured camera curves from a CSV (pbrt:sensorFile). canon_eos_5d_mkii etc.: pbrt's published camera curves."
         parmtag { "spare_category" "Sensor" }
         parmtag { "uiscope" "viewport" }
         parmtag { "usdvaluetype" "token" }
@@ -116,6 +134,57 @@
         parmtag { "usdvaluetype" "float2" }
         disablewhen "{ xn__pbrtsensorBlue_control_ucb == block } { xn__pbrtsensorBlue_control_ucb == none }"
         hidewhen "{ xn__pbrtsensor_bsa != "bands" }"
+    }
+
+    parm {
+        name    "xn__pbrtsensorFile_control_ucb"
+        label   "Sensor Curves (CSV)"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'string')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtsensorFile_tya"
+        label   "Sensor Curves (CSV)"
+        type    file
+        size    1
+        default { "" }
+        help    "pbrt:sensor table: wavelength_nm,r,g,b (e.g. the spectral rig's curves.csv); a line \"# exposure_k: <DN per unit>\" makes the image predict raw digital numbers."
+        parmtag { "spare_category" "Sensor" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+        disablewhen "{ xn__pbrtsensorFile_control_ucb == block } { xn__pbrtsensorFile_control_ucb == none }"
+        hidewhen "{ xn__pbrtsensor_bsa != "table" }"
+    }
+
+    parm {
+        name    "xn__pbrtrawSensor_control_79a"
+        label   "Raw Camera RGB"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__pbrtrawSensor_6wa"
+        label   "Raw Camera RGB"
+        type    toggle
+        size    1
+        default { 0 }
+        help    "Named and table sensors: write camera-native RGB (no fit to the working space), as the camera's raw file holds it. Table sensors are raw unless this is set off."
+        parmtag { "spare_category" "Sensor" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ xn__pbrtrawSensor_control_79a == block } { xn__pbrtrawSensor_control_79a == none }"
     }
 
     parm {

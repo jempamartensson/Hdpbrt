@@ -134,6 +134,14 @@ Film: `pbrt:sensor` film with `pbrt:filmStock` (a stock in `data/film`) and `pbr
 printing, projection) into ACEScg; `tools/filmsim/make_ocio.py` writes `hdpbrt-film.ocio` whose
 views show the look live in the viewport (no grain/halation/MTF there). Only synthetic stocks
 ship for now (`data/film/README.md`).
+Real cameras: `pbrt:sensor` can also be one of pbrt's published camera curves (`canon_eos_5d_mkii`,
+Nikon D850, Sony A7 III, ...) or `table` with `pbrt:sensorFile` (a `wavelength_nm,r,g,b` CSV such as
+the spectral rig exports; `# exposure_k:` scales to raw digital numbers); `pbrt:rawSensor` writes
+camera-native RGB as in the raw file. `tools/camera/compare_raw.py` checks a ColorChecker render
+against a raw photo (or the curves' prediction).
+Measured materials: a shader input `pbrt:reflectanceSpectrum` (a `wavelength_nm,reflectance` CSV),
+or a constant primvar of that name (`pbrt_reflectanceSpectrum` from SOPs/Blender) per object,
+replaces the base colour with that spectrum.
 True displacement: a material's displacement (MaterialX `displacement` node or UsdPreviewSurface
 `displacement`, driven by an image with constant scale/offset) displaces meshes with uvs, diced
 in screen space (`docs/images/displacement.png`: hdPbrt left, Karma right). Vector displacement

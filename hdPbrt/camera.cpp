@@ -18,6 +18,16 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
+// GPUPLAN L8.1: pbrt's named camera sensors (util/spectrum.cpp).
+bool HdPbrt_IsNamedCameraSensor(std::string const &name)
+{
+    static const char *names[] = {"canon_eos_100d", "canon_eos_1dx_mkii", "canon_eos_200d", "canon_eos_200d_mkii", "canon_eos_5d", "canon_eos_5d_mkii", "canon_eos_5d_mkiii", "canon_eos_5d_mkiv", "canon_eos_5ds", "canon_eos_m", "hasselblad_l1d_20c", "nikon_d810", "nikon_d850", "sony_ilce_6400", "sony_ilce_7m3", "sony_ilce_7rm3", "sony_ilce_9"};
+    for (const char *n : names)
+        if (name == n)
+            return true;
+    return false;
+}
+
 HdPbrtCamera::HdPbrtCamera(SdfPath const &id) : HdCamera(id) {}
 
 void HdPbrtCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderParam,
@@ -72,8 +82,34 @@ void HdPbrtCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPar
                                     ? sv.UncheckedGet<SdfAssetPath>().GetResolvedPath()
                                     : std::string();
             sensor = HdPbrt_FilmSensorParams(stock, GetId().GetText());
+        } else if (mode == "table" || HdPbrt_IsNamedCameraSensor(mode)) {
+            // GPUPLAN L8.1/L8.2: a real camera's curves: pbrt's named sensors, or a
+            // CSV (wavelength_nm,r,g,b; "# exposure_k:" -> raw DN) such as the
+            // spectral rig exports. pbrt:rawSensor: camera-native RGB (no XYZ fit).
+            VtValue rv = get("pbrt:rawSensor");
+            const bool raw = rv.IsHolding<bool>() ? rv.UncheckedGet<bool>() : (mode == "table");
+            std::ostringstream os;
+            if (mode == "table") {
+                VtValue fv = get("pbrt:sensorFile");
+                std::string f = fv.IsHolding<SdfAssetPath>()
+                                    ? fv.UncheckedGet<SdfAssetPath>().GetResolvedPath()
+                                : fv.IsHolding<std::string>() ? fv.UncheckedGet<std::string>()
+                                                              : std::string();
+                if (f.empty() && fv.IsHolding<SdfAssetPath>())
+                    f = fv.UncheckedGet<SdfAssetPath>().GetAssetPath();
+                if (f.empty())
+                    TF_WARN("hdPbrt: %s: pbrt:sensor table needs pbrt:sensorFile", GetId().GetText());
+                else
+                    os << " \"string sensor\" \"hdpbrttable\" \"string hdpbrtsensorfile\" "
+                       << HdPbrt_Quote(f);
+            } else
+                os << " \"string sensor\" " << HdPbrt_Quote(mode);
+            if (!os.str().empty())
+                os << " \"bool hdpbrtrawsensor\" " << (raw ? "true" : "false");
+            sensor = os.str();
         } else if (mode != "cie1931" && !mode.empty()) {
-            TF_WARN("hdPbrt: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film)",
+            TF_WARN("hdPbrt: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film, table, "
+                    "or a camera such as canon_eos_5d_mkii)",
                     GetId().GetText(), mode.c_str());
         }
         // GPUPLAN L6.5: a real lens (pbrt realistic camera).

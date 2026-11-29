@@ -91,16 +91,25 @@ LIGHT_SETTINGS = [
      'Full width at half maximum of a band light.', ('pbrt:spectrum', 'band')),
 ]
 CAMERA_SETTINGS = [
-    ('pbrt:sensor', 'Sensor', 'menu', 'cie1931', ['cie1931', 'bands', 'film'], 'Sensor',
+    ('pbrt:sensor', 'Sensor', 'menu', 'cie1931', ['cie1931', 'bands', 'film', 'table'] + ['canon_eos_100d', 'canon_eos_1dx_mkii', 'canon_eos_200d', 'canon_eos_200d_mkii', 'canon_eos_5d', 'canon_eos_5d_mkii', 'canon_eos_5d_mkiii', 'canon_eos_5d_mkiv', 'canon_eos_5ds', 'canon_eos_m', 'hasselblad_l1d_20c', 'nikon_d810', 'nikon_d850', 'sony_ilce_6400', 'sony_ilce_7m3', 'sony_ilce_7rm3', 'sony_ilce_9'], 'Sensor',
      'cie1931: a color camera (the image in the working color space). bands: the image\'s R, G '
      'and B are three Gaussian spectral responses in nm (360-1100), written raw: infrared false '
-     'color (default bands), monochrome infrared (three equal bands), ...'),
+     'color (default bands), monochrome infrared (three equal bands), ... film: a film stock\'s '
+     'layer exposures (pbrt:filmStock). table: measured camera curves from a CSV '
+     '(pbrt:sensorFile). canon_eos_5d_mkii etc.: pbrt\'s published camera curves.'),
     ('pbrt:sensorRed', 'Red Band (center, FWHM nm)', 'float2', (850.0, 100.0), (360, 1100), 'Sensor',
      'Spectral response written to the red channel.', ('pbrt:sensor', 'bands')),
     ('pbrt:sensorGreen', 'Green Band (center, FWHM nm)', 'float2', (650.0, 80.0), (360, 1100),
      'Sensor', 'Spectral response written to the green channel.', ('pbrt:sensor', 'bands')),
     ('pbrt:sensorBlue', 'Blue Band (center, FWHM nm)', 'float2', (550.0, 80.0), (360, 1100),
      'Sensor', 'Spectral response written to the blue channel.', ('pbrt:sensor', 'bands')),
+    ('pbrt:sensorFile', 'Sensor Curves (CSV)', 'file', '', None, 'Sensor',
+     'pbrt:sensor table: wavelength_nm,r,g,b (e.g. the spectral rig\'s curves.csv); a line '
+     '"# exposure_k: <DN per unit>" makes the image predict raw digital numbers.',
+     ('pbrt:sensor', 'table')),
+    ('pbrt:rawSensor', 'Raw Camera RGB', 'bool', False, None, 'Sensor',
+     'Named and table sensors: write camera-native RGB (no fit to the working space), as '
+     'the camera\'s raw file holds it. Table sensors are raw unless this is set off.'),
     ('pbrt:filmStock', 'Film Stock', 'string', 'hdpbrt_synthetic_negative', None, 'Sensor',
      'pbrt:sensor film: a stock in data/film (name) or a .json path. The image is the raw layer '
      'exposures (0.18 = mid grey): view it through hdpbrt-film.ocio (tools/filmsim/make_ocio.py) '

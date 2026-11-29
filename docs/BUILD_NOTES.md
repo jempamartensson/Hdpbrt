@@ -404,6 +404,40 @@ MTF/grain/halation from data (defaults), EXR metadata from the delegate (Hydra A
 none; pass --stock), importance sampling of wavelengths by sensitivity, scan path (ADX/Cineon),
 B&W and infrared (Aerochrome) stocks, gate weave/flicker.
 
+## Camera sensors (GPUPLAN L8)
+
+pbrt's named sensors (`canon_eos_5d_mkii` and 16 more, Wētā PhysLight curves) and
+`"string sensor" "hdpbrttable"` + `"string hdpbrtsensorfile"` (CSV `wavelength_nm,r,g,b`, `#`
+comments, `# exposure_k: <DN per unit>` multiplies the output): `"bool hdpbrtrawsensor"` writes
+camera-native RGB (default on for tables, off for named sensors, which otherwise get pbrt's
+XYZ fit). Raw, band and film sensors sample wavelengths from a tabulated pdf: the channel curves
+each normalized to unit area, summed (90%) plus uniform (10%); for Vision3 500T this cuts the
+per-sample std by 15-25% in every layer against uniform (a plain sum starved the red layer:
++44%). Delegate: camera `pbrt:sensor` (named, `table`), `pbrt:sensorFile`, `pbrt:rawSensor`.
+Checks: table CSV of the built-in 5D Mark II = named raw (0.02%; through hython 0.04%);
+exposure_k 2 -> 2.000x; film sensor still unbiased (3200 K at 1 nit: 0.9996/0.9998/1.0001).
+`tools/camera/compare_raw.py`: ColorChecker (BabelColor spectra read from pbrt's source at run
+time, not copied) rendered raw vs the curves' prediction under 3200 K / 5500 K: one k, greys
+0.01%, colours 0.09%. With `--raw photo --patches boxes.json` (needs rawpy) it is the L8.4 check
+against a real 5D Mark II shot (Jens).
+
+## Spectral rig groundwork (GPUPLAN L9, hardware-free parts)
+
+`pbrt:reflectanceSpectrum` (L9.2): shader input (string or asset) or constant primvar with a CSV
+path; the material line gets `"spectrum reflectance" [lambda v ...]` (clamped to [0, 1]) instead
+of the base colour (not with a base-colour texture; dielectrics ignore it). Check through hython:
+a red-step spectrum renders ACEScg (1.10, 0.30, 0.04), a flat 0.3 one neutral within 0.2%.
+
+`tests/target/render_target.py` (L9.3, synthetic): the spectral rig's calibration dodecahedron
+from `cad/target.py`'s geometry (face frames copied: target.py needs build123d) and
+`target_layout.csv` (55 chips), greys spectrally flat at their design values, colours as RGB
+approximations, a CIE daylight (D50/D65) or blackbody sky plus a sun of given CCT, direction and
+share of the horizontal illuminance, raw 5D Mark II images from several views, and `truth.json`
+(camera poses, exposure, lighting incl. order-2 SH of the radiance and each face's relative
+irradiance, chip centres and normals). No ArUco stickers yet (pose from truth.json). Waiting for
+the rig: L9.1 (its curves and film data), L9.4 (CG insert vs a real capture), and T3/T4
+acceptance with measured spectra.
+
 ## SYCL build (pbrt-sycl, GPUPLAN S2/S3)
 
 Backend layer only: SYCL builds compile the backend's kernels, not the wavefront

@@ -226,6 +226,9 @@ struct HdPbrtMaterialDesc {
     // Infrared reflectance (pbrt patch 38): the diffuse reflectance above the
     // red edge (nm), for infrared renders; < 0: the RGB fit continues.
     float irReflectance = -1.f;
+    // GPUPLAN L9.2: measured reflectance (CSV wavelength_nm,reflectance) used
+    // in place of the base colour, from the shader input pbrt:reflectanceSpectrum.
+    std::string reflectanceSpectrum;
     float irEdge = 720.f;
     // True displacement (pbrt patch 39): a float texture along the normal,
     // displacement = scale * (texture + offset).
@@ -285,9 +288,11 @@ bool HdPbrt_PyroVolume(const HdMaterialNetwork2 &net, const HdMaterialNode2 &n,
 // irReflectance >= 0 overrides the material's (a geometry primvar).
 // displayColorTexture: a texture of the shape's per-vertex displayColor,
 // used in place of the constant when the base color reads displayColor.
+// reflectanceSpectrum: a CSV path overriding the material's (a geometry primvar).
 std::string HdPbrt_MaterialLine(const HdPbrtMaterialDesc &m,
                                 const GfVec3f *displayColor, float irReflectance = -1.f,
-                                const std::string &displayColorTexture = std::string());
+                                const std::string &displayColorTexture = std::string(),
+                                const std::string &reflectanceSpectrum = std::string());
 // The shared "hdpbrtprimvar" texture of displayColor (HdPbrt_MaterialLine).
 extern const char *const HdPbrt_DisplayColorTexture;
 HdPbrtMaterialDesc HdPbrt_DefaultMaterial();
@@ -434,6 +439,7 @@ protected:
     bool _displayColorVarying = false;  // not constant (meshes: per-vertex texture)
     float _displayOpacity = 1.f;
     float _irReflectance = -1.f;  // primvar pbrt:irReflectance, < 0: none
+    std::string _reflectanceSpectrum;  // primvar pbrt:reflectanceSpectrum (L9.2)
     // Per-object dicing primvars (pbrt:dicingRate, karma:object:dicingquality,
     // pbrt:dicingMaxTriangles), < 0: none (the render settings).
     float _dicingRate = -1.f, _dicingQuality = -1.f;
@@ -650,6 +656,8 @@ private:
 
 // GPUPLAN L7.5: pbrt Film parameters of a film stock (camera.cpp).
 std::string HdPbrt_FilmSensorParams(std::string const &stock, const char *who);
+// GPUPLAN L8.1: one of pbrt's named camera sensors (canon_eos_5d_mkii, ...).
+bool HdPbrt_IsNamedCameraSensor(std::string const &name);
 
 // ---------------------------------------------------------------------------
 // A volume field (openvdbAsset, or houdiniFieldAsset with a file on disk).
