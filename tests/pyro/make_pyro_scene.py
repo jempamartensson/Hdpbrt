@@ -5,7 +5,7 @@
 # Writes pyro_test.vdb (a noisy sphere of "density" and a hot core of
 # "temperature"), pyro_mat.usda (a Karma Pyro Shader material exported by
 # Houdini, so it isn't kept in the repo) and pyro_scene.usda: five frames lit by
-# a sun, Karma volume limit 8 (hdPbrt: pbrt:maxDepth=9).
+# a sun, Karma volume limit 8 (hdPunkRay: pbrt:maxDepth=9).
 #   1 smoke   2 fire only, ramp color   3 fire only, blackbody
 #   4 tinted denser smoke   5 grey smoke + blackbody fire (fireintscale 4)
 import os

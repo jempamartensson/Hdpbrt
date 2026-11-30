@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Convert spektrafilm film profiles from a local clone into hdPbrt's stock schema.
+"""Convert spektrafilm film profiles from a local clone into hdPunkRay's stock schema.
 
     python3 tools/filmsim/import_spektrafilm.py SPEKTRAFILM_CLONE OUTDIR
 
 spektrafilm (github.com/andreavolpato/spektrafilm, formerly agx-emulsion) is
 GPL-3.0 code; its profiles are CC BY-SA 4.0 (data/license/SPEKTRAFILM_LICENSE.txt
-in the clone). hdPbrt doesn't ship them: clone spektrafilm yourself, convert
-into a directory outside hdPbrt, and point HDPBRT_FILM_DIR at it (the delegate's
+in the clone). hdPunkRay doesn't ship them: clone spektrafilm yourself, convert
+into a directory outside hdPunkRay, and point PUNKRAY_FILM_DIR at it (the delegate's
 pbrt:filmStock and tools/filmsim then find the stocks by name). The output
 directory gets the licence file and a CHANGELOG.txt describing the conversion,
 as the licence asks for derived copies.
@@ -140,7 +140,7 @@ def main():
     clone, out = sys.argv[1], os.path.abspath(sys.argv[2])
     here = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
     if os.path.commonpath([out, here]) == here:
-        sys.exit('%s is inside hdPbrt: spektrafilm data must not be shipped with it' % out)
+        sys.exit('%s is inside hdPunkRay: spektrafilm data must not be shipped with it' % out)
     profiles = sorted(glob.glob(os.path.join(clone, 'src', 'spektrafilm', 'data', 'profiles', '*.json')))
     if not profiles:
         sys.exit('no profiles under %s/src/spektrafilm/data/profiles' % clone)
@@ -153,8 +153,8 @@ def main():
     for l in lic:
         shutil.copy(l, out)
     with open(os.path.join(out, 'CHANGELOG.txt'), 'w') as f:
-        f.write('Converted by hdPbrt tools/filmsim/import_spektrafilm.py from the spektrafilm\n'
-                'profiles in %s: same curves, reorganised into hdPbrt\'s film stock schema\n'
+        f.write('Converted by hdPunkRay tools/filmsim/import_spektrafilm.py from the spektrafilm\n'
+                'profiles in %s: same curves, reorganised into hdPunkRay\'s film stock schema\n'
                 '(see the script for the mapping); illuminant codes replaced by CCTs (prints: the\n'
                 'TH-KG3-L printer lamp from the clone\'s filter data, tabulated); MTF,\n'
                 'granularity and halation defaults added (marked "defaults").\n' % clone)

@@ -3,33 +3,33 @@
         {
             "Info": {
                 "Types": {
-                    "HdPbrtRendererPlugin": {
+                    "HdPunkRayRendererPlugin": {
                         "bases": ["HdRendererPlugin"],
-                        "displayName": "pbrt",
+                        "displayName": "Punk Ray",
                         "priority": 0
                     },
-                    "HdPbrt_ImplicitSurfaceSceneIndexPlugin": {
+                    "HdPunkRay_ImplicitSurfaceSceneIndexPlugin": {
                         "bases": ["HdSceneIndexPlugin"],
-                        "loadWithRenderer": "pbrt",
+                        "loadWithRenderer": "Punk Ray",
                         "priority": 0,
-                        "displayName": "Implicit surfaces to meshes for hdPbrt"
+                        "displayName": "Implicit surfaces to meshes for Punk Ray"
                     },
-                    "HdPbrt_LightLinkingSceneIndexPlugin": {
+                    "HdPunkRay_LightLinkingSceneIndexPlugin": {
                         "bases": ["HdSceneIndexPlugin"],
-                        "loadWithRenderer": "pbrt",
+                        "loadWithRenderer": "Punk Ray",
                         "priority": 0,
-                        "displayName": "Light linking for hdPbrt"
+                        "displayName": "Light linking for Punk Ray"
                     },
-                    "HdPbrt_VelocityMotionSceneIndexPlugin": {
+                    "HdPunkRay_VelocityMotionSceneIndexPlugin": {
                         "bases": ["HdSceneIndexPlugin"],
-                        "loadWithRenderer": "pbrt",
+                        "loadWithRenderer": "Punk Ray",
                         "priority": 0,
-                        "displayName": "Velocity motion blur for hdPbrt"
+                        "displayName": "Velocity motion blur for Punk Ray"
                     }
                 }
             },
-            "LibraryPath": "hdPbrt.so",
-            "Name": "hdPbrt",
+            "LibraryPath": "hdPunkRay.so",
+            "Name": "hdPunkRay",
             "ResourcePath": ".",
             "Root": ".",
             "Type": "library"

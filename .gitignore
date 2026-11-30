@@ -1,5 +1,5 @@
 build/
 _work/
 install/
-blender/hydra_pbrt/plugin
+blender/hydra_punkray/plugin
 __pycache__/

@@ -2,7 +2,7 @@
 """Camera raw check (GPUPLAN L8.4): ColorChecker patches rendered by pbrt with a
 camera sensor in raw mode, against a reference, one exposure constant fitted.
 
-    python3 tools/camera/compare_raw.py --pbrt build/pbrt/pbrt --pbrt-src src/pbrt-v4
+    python3 tools/camera/compare_raw.py --pbrt build/pbrt/punkray --pbrt-src src/pbrt-v4
         [--sensor canon_eos_5d_mkii | --sensor-file curves.csv]
         [--light blackbody:3200 | --light daylight:5500]
         [--raw photo.CR2 --patches patches.json]  [--out dir]
@@ -18,7 +18,7 @@ colour patches within 5 % (GPUPLAN L8.4).
 
 The ColorChecker spectra are BabelColor's (Danny Pascale), which pbrt-v4 carries
 by permission in src/pbrt/film.cpp; they are read from that pbrt source tree at
-run time, not copied into hdPbrt.
+run time, not copied into hdPunkRay.
 """
 import argparse, json, math, os, re, subprocess, sys
 import numpy as np

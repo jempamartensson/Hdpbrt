@@ -1,18 +1,18 @@
 #!/bin/bash
-# Karma pyro shader: hdPbrt vs Karma CPU (husk) on make_pyro_scene.py's scene.
+# Karma pyro shader: hdPunkRay vs Karma CPU (husk) on make_pyro_scene.py's scene.
 #
 #   OUT=<work dir> tests/pyro/run_pyro.sh
 #
 # HYTHON (default "rez env houdini-22 hdpbrt -- hython"), HUSK_ENV (default
-# "rez env houdini-22 --"), IMGTOOL, SPP (hdPbrt, default 256). Karma renders
+# "rez env houdini-22 --"), IMGTOOL, SPP (hdPunkRay, default 256). Karma renders
 # are cached in $OUT/karma; delete them to re-render. Prints per-frame channel
-# means and ratios (hdPbrt / Karma).
+# means and ratios (hdPunkRay / Karma).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:?}"
 HYTHON=${HYTHON:-"rez env houdini-22 hdpbrt -- hython"}
 HUSK_ENV=${HUSK_ENV:-"rez env houdini-22 --"}
-IMGTOOL=${IMGTOOL:-imgtool}
+IMGTOOL=${IMGTOOL:-punkray-imgtool}
 SPP=${SPP:-256}
 mkdir -p "$OUT/karma" "$OUT/hdpbrt"
 [ -f "$OUT/pyro_scene.usda" ] || $HYTHON "$here/make_pyro_scene.py" "$OUT" > "$OUT/make.log" 2>&1
@@ -44,6 +44,6 @@ names = ['smoke', 'fire, ramp', 'fire, blackbody', 'tinted smoke x3', 'smoke + f
 for i in range(1, 6):
     k = rpfm(f'{out}/karma/k{i}.pfm').mean((0, 1))
     o = rpfm(f'{out}/hdpbrt/pyro_scene-hdpbrt.{i:04d}.pfm').mean((0, 1))
-    print('%d %-16s karma %s  hdPbrt %s  ratio %s' % (i, names[i - 1], np.round(k, 4),
+    print('%d %-16s karma %s  hdPunkRay %s  ratio %s' % (i, names[i - 1], np.round(k, 4),
           np.round(o, 4), np.round(o / np.maximum(k, 1e-9), 3)))
 EOF

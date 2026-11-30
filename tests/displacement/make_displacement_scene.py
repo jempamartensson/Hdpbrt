@@ -1,4 +1,4 @@
-# hython tests/displacement/make_displacement_scene.py <outdir> [imgtool]
+# hython tests/displacement/make_displacement_scene.py <outdir> [punkray-imgtool]
 # True displacement test scene (pbrt patch 39): a height map (bumps.exr), a
 # catmullClark sphere and a plane with MaterialX displacement (image ->
 # subtract 0.5 -> ND_displacement_float), a cube with face-varying uvs (seams:
@@ -8,7 +8,7 @@ import math, os, struct, subprocess, sys
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdShade, Vt
 
 out = os.path.abspath(sys.argv[1])
-imgtool = sys.argv[2] if len(sys.argv) > 2 else 'imgtool'
+imgtool = sys.argv[2] if len(sys.argv) > 2 else 'punkray-imgtool'
 os.makedirs(out, exist_ok=True)
 
 # Height map: a grid of round bumps plus a ridge ring, values 0..1 (0.5 = flat).

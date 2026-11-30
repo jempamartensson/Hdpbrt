@@ -2,7 +2,7 @@
 """Synthetic renders of the spectral rig's calibration dodecahedron (GPUPLAN L9.3),
 test data for ~/dev/spectral_rig host/specrig/target.py (its plan's T3).
 
-    python3 tests/target/render_target.py OUTDIR [--pbrt build/pbrt/pbrt]
+    python3 tests/target/render_target.py OUTDIR [--pbrt build/pbrt/punkray]
         [--layout ~/dev/spectral_rig/cad/target_layout.csv] [--views 4] [--spp 256]
         [--sky-cct 6500 (5000 / 6500: CIE D50 / D65, else a blackbody)] [--sun-cct 5000] [--sun-elevation 35] [--sun-azimuth 40]
         [--sun-share 0.6] [--exposure 1.0] [--sensor canon_eos_5d_mkii]
@@ -94,7 +94,7 @@ def sh_basis(d):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('outdir')
-    ap.add_argument('--pbrt', default=os.path.join(HERE, '..', '..', '..', 'build', 'pbrt', 'pbrt'))
+    ap.add_argument('--pbrt', default=os.path.join(HERE, '..', '..', '..', 'build', 'pbrt', 'punkray'))
     ap.add_argument('--layout', default=os.path.expanduser('~/dev/spectral_rig/cad/target_layout.csv'))
     ap.add_argument('--views', type=int, default=4)
     ap.add_argument('--spp', type=int, default=256)

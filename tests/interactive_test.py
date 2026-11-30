@@ -7,7 +7,7 @@ ctx = QOpenGLContext(); ctx.setFormat(fmt); assert ctx.create()
 surf = QOffscreenSurface(); surf.setFormat(ctx.format()); surf.create(); assert ctx.makeCurrent(surf)
 from pxr import Usd, UsdImagingGL, Gf, Glf, CameraUtil
 stage = Usd.Stage.Open(sys.argv[1])
-prm = UsdImagingGL.Engine.Parameters(); prm.rendererPluginId = 'HdPbrtRendererPlugin'
+prm = UsdImagingGL.Engine.Parameters(); prm.rendererPluginId = 'HdPunkRayRendererPlugin'
 eng = UsdImagingGL.Engine(prm)
 print('renderer', eng.GetCurrentRendererId())
 eng.SetRendererSetting('pbrt:pixelSamples', 64)

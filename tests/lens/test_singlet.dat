@@ -1,4 +1,4 @@
-# written by hdPbrt tools/lens/prescription2pbrt.py
+# written by hdPunkRay tools/lens/prescription2pbrt.py
 #  radius  thickness  nd  aperture
 0	8	0	10
 60	6	1.78472	30

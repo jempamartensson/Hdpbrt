@@ -1,7 +1,7 @@
 #!/bin/bash
 # Collect pbrt scenes for the backend comparison (compare_backends.py,
-# GPUPLAN.md section 4): hdPbrt writes each USD test scene as a .pbrt (kept
-# with HDPBRT_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
+# GPUPLAN.md section 4): hdPunkRay writes each USD test scene as a .pbrt (kept
+# with PUNKRAY_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
 # scenes of tests/instanced_lights.
 #
 #   OUT=<work dir> [SUITE=<typhoon-test-suite>] [PYRO_SCENE=<pyro_scene.usda>] \
@@ -28,10 +28,10 @@ collect() {
   local dir="$OUT/scenes/$name"
   rm -rf "$dir"; mkdir -p "$dir"
   if [ "$mode" = rs ]; then
-    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" $frame:$frame \
+    PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" $frame:$frame \
       "$dir/img" pbrt:maxDepth=16 pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   else
-    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" $frame \
+    PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" $frame \
       pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   fi
   local scene
@@ -53,8 +53,8 @@ $HYTHON "$tests/primvars/make_curve_point_scene.py" "$gen" > /dev/null
 $HYTHON "$tests/primvars/make_inputs_scene.py" "$gen" > /dev/null
 $HYTHON "$tests/primvars/make_instance_primvars_scene.py" "$gen" > /dev/null
 $HYTHON "$tests/instanced_lights/make_instanced_lights_scene.py" "$gen" 100 > /dev/null
-$HYTHON "$tests/displacement/make_displacement_scene.py" "$gen" "$(command -v imgtool || echo imgtool)" > /dev/null 2>&1
-$HYTHON "$tests/displacement/make_procedural_scene.py" "$gen" "$(command -v imgtool || echo imgtool)" > /dev/null 2>&1
+$HYTHON "$tests/displacement/make_displacement_scene.py" "$gen" "$(command -v punkray-imgtool || echo punkray-imgtool)" > /dev/null 2>&1
+$HYTHON "$tests/displacement/make_procedural_scene.py" "$gen" "$(command -v punkray-imgtool || echo punkray-imgtool)" > /dev/null 2>&1
 $HYTHON "$tests/displacement/make_primvar_motion_scene.py" "$gen" > /dev/null 2>&1
 $HYTHON "$tests/splats/make_splat_scene.py" "$gen/splat_scene.usda" > /dev/null    # L5
 $HYTHON "$tests/splats/make_splat_scene.py" "$gen/splats_only.usda" --splats-only > /dev/null

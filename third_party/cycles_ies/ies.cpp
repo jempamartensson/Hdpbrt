@@ -17,7 +17,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-namespace hdpbrt_ccl {
+namespace punkray_ccl {
 
 bool IESFile::load(const string &ies)
 {
@@ -427,7 +427,7 @@ IESFile::~IESFile()
   clear();
 }
 
-} // namespace hdpbrt_ccl
+} // namespace punkray_ccl
 
 PXR_NAMESPACE_CLOSE_SCOPE
 

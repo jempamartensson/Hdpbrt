@@ -4,7 +4,7 @@
 #   middle: rect light, focus 20, orange focus tint
 #   right:  sphere light with ring.ies (bright center, dark gap, ring)
 #   front:  point light (treatAsPoint) with lobes.ies (brighter toward phi = 0)
-# hython hydra_render.py HdPbrtRendererPlugin out.png shaping_scene.usda
+# hython hydra_render.py HdPunkRayRendererPlugin out.png shaping_scene.usda
 (
     defaultPrim = "World"
     upAxis = "Y"

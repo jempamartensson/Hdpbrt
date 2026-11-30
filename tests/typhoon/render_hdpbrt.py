@@ -1,7 +1,7 @@
-# Render frames of a USD scene with hdPbrt the way Typhoon's test suite does:
+# Render frames of a USD scene with hdPunkRay the way Typhoon's test suite does:
 # the camera and resolution come from the stage's RenderSettings prim.
 #
-#   HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR=<dir> hython render_hdpbrt.py scene.usda FIRST:LAST outdir \
+#   PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR=<dir> hython render_hdpbrt.py scene.usda FIRST:LAST outdir \
 #       [key=value ...]
 #
 # Writes outdir/<scene stem>-hdpbrt.NNNN.pfm (pbrt's own float RGB image) per
@@ -37,7 +37,7 @@ if settings:
         w, h = int(res[0]), int(res[1])
 
 eng = UsdImagingGL.Engine()
-eng.SetRendererPlugin('HdPbrtRendererPlugin')
+eng.SetRendererPlugin('HdPunkRayRendererPlugin')
 
 def parse(v):
     if v in ('true', 'false'):
@@ -50,7 +50,7 @@ def parse(v):
     return v
 
 # The references (Typhoon, Karma under Houdini's default OCIO config) are
-# linear Rec.709; hdPbrt's default working space is ACEScg.
+# linear Rec.709; hdPunkRay's default working space is ACEScg.
 eng.SetRendererSetting('pbrt:workingSpace', 'lin_rec709')
 for kv in sys.argv[4:]:
     k, v = kv.split('=', 1)
@@ -60,7 +60,7 @@ eng.SetFraming(CameraUtil.Framing(Gf.Range2f(Gf.Vec2f(0), Gf.Vec2f(w, h)),
                                   Gf.Rect2i(Gf.Vec2i(0), w, h)))
 eng.SetCameraPath(cam)
 
-tmp = os.path.join(os.environ.get('HDPBRT_TMPDIR', '/tmp'), 'hdpbrt-%d-*' % os.getpid())
+tmp = os.path.join(os.environ.get('PUNKRAY_TMPDIR', '/tmp'), 'punkray-%d-*' % os.getpid())
 last_pfm = None
 for frame in range(first, last + 1):
     p = UsdImagingGL.RenderParams()
@@ -78,7 +78,7 @@ for frame in range(first, last + 1):
             if new:
                 break
             # Nothing that affects the image changed since the last frame, so
-            # hdPbrt doesn't render again: the previous image is this frame's.
+            # hdPunkRay doesn't render again: the previous image is this frame's.
             if last_pfm and time.time() - t > 2:
                 new = {last_pfm}
                 break

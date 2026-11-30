@@ -11,7 +11,7 @@ from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
 
 OUT = os.environ["VPT_OUT"]
-RENDERER = os.environ.get("VPT_RENDERER", "pbrt")
+RENDERER = os.environ.get("VPT_RENDERER", "Punk Ray")
 WAIT = int(os.environ.get("VPT_WAIT", "40"))
 
 

@@ -413,7 +413,7 @@ def write_cube(path, neg, grid, lut, exposure, n=33):
     logh = E * LOG2 + neg.mid + exposure * LOG2
     rgb = apply_lut(grid, lut, neg.density(logh))
     with open(path, 'w') as f:
-        f.write('TITLE "hdPbrt film: %s"\nLUT_3D_SIZE %d\n' % (neg.name, n))
+        f.write('TITLE "hdPunkRay film: %s"\nLUT_3D_SIZE %d\n' % (neg.name, n))
         f.write('# input: log2(layer exposure / 0.18) mapped from [-8, 8] to [0, 1]; output ACEScg\n')
         for b in range(n):  # .cube: red changes fastest
             for g in range(n):

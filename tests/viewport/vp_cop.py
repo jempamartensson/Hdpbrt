@@ -2,10 +2,10 @@
 # 123.py like vp_test.py (see CLAUDE.md, "Live-viewport test"). Builds a quad
 # textured from op:/obj/copnet1/checker and a dome lit by op:/obj/copnet1/sky,
 # flipbooks to VPT_OUT with _a, edits both COPs, waits VPT_WAIT seconds and
-# flipbooks _b. hdPbrt must show the edit (orange sky, green checker) in _b.
+# flipbooks _b. hdPunkRay must show the edit (orange sky, green checker) in _b.
 import hou, os
 from PySide6 import QtCore
-OUT = os.environ["VPT_OUT"]; RENDERER = os.environ.get("VPT_RENDERER", "pbrt"); WAIT = int(os.environ.get("VPT_WAIT", "25"))
+OUT = os.environ["VPT_OUT"]; RENDERER = os.environ.get("VPT_RENDERER", "Punk Ray"); WAIT = int(os.environ.get("VPT_WAIT", "25"))
 import time
 def log(*a):
     a = ("%.1f" % time.time(),) + a

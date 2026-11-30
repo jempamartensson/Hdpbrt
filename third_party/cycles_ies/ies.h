@@ -2,8 +2,8 @@
  *
  * SPDX-License-Identifier: Apache-2.0 */
 
-#ifndef HDPBRT_THIRD_PARTY_CYCLES_IES_H
-#define HDPBRT_THIRD_PARTY_CYCLES_IES_H
+#ifndef HDPUNKRAY_THIRD_PARTY_CYCLES_IES_H
+#define HDPUNKRAY_THIRD_PARTY_CYCLES_IES_H
 
 
 #include <string>
@@ -13,7 +13,7 @@
 
 PXR_NAMESPACE_OPEN_SCOPE
 
-namespace hdpbrt_ccl {
+namespace punkray_ccl {
 
 using std::string;
 using std::vector;
@@ -50,8 +50,8 @@ class IESFile {
   enum IESType { TYPE_A = 3, TYPE_B = 2, TYPE_C = 1 } type;
 };
 
-} /* namespace hdpbrt_ccl */
+} /* namespace punkray_ccl */
 
 PXR_NAMESPACE_CLOSE_SCOPE
 
-#endif /* HDPBRT_THIRD_PARTY_CYCLES_IES_H */
+#endif /* HDPUNKRAY_THIRD_PARTY_CYCLES_IES_H */

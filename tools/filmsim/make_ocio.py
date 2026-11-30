@@ -4,12 +4,12 @@
     python3 tools/filmsim/make_ocio.py outdir [--pair NEG.json PRINT.json]... [--stock REV.json]...
                                              [--exposure STOPS]
 
-Writes outdir/hdpbrt-film.ocio and one .cube per look. The scene-linear input
+Writes outdir/punkray-film.ocio and one .cube per look. The scene-linear input
 is the raw layer exposure that pbrt writes with the hdpbrtfilm sensor (colour
 space "film layers"); each view "Film / <stock>" runs curves -> dyes -> print
 -> projection (tools/filmsim, no grain, halation or MTF: those are spatial and
 only in the post pass) and shows the result on an sRGB display. Point OCIO at
-the file (OCIO=outdir/hdpbrt-film.ocio) in Houdini or Blender while rendering
+the file (OCIO=outdir/punkray-film.ocio) in Houdini or Blender while rendering
 with pbrt:sensor film.
 """
 import argparse, math, os, re, sys
@@ -63,7 +63,7 @@ def main():
         '        - !<ExponentWithLinearTransform> {gamma: 2.4, offset: 0.055, direction: inverse}\n'
         % (c, c) for _, c in views)
     cfg = ('ocio_profile_version: 2.1\n'
-           'description: hdPbrt film looks (tools/filmsim/make_ocio.py)\n'
+           'description: hdPunkRay film looks (tools/filmsim/make_ocio.py)\n'
            'search_path: "."\n'
            'roles:\n  scene_linear: film layers\n  default: film layers\n'
            'displays:\n  sRGB:\n' + view_lines +
@@ -75,9 +75,9 @@ def main():
            '    family: Film\n'
            '    description: raw layer exposures (pbrt hdpbrtfilm sensor; 0.18 = mid grey)\n'
            '    isdata: false\n' + ''.join(spaces) + disp_spaces)
-    with open(os.path.join(args.outdir, 'hdpbrt-film.ocio'), 'w') as f:
+    with open(os.path.join(args.outdir, 'punkray-film.ocio'), 'w') as f:
         f.write(cfg)
-    print('wrote %s with %d film views' % (os.path.join(args.outdir, 'hdpbrt-film.ocio'), len(views)))
+    print('wrote %s with %d film views' % (os.path.join(args.outdir, 'punkray-film.ocio'), len(views)))
 
 
 if __name__ == '__main__':

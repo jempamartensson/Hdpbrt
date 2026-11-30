@@ -1,7 +1,7 @@
 # hython cop_textures.py op|file out.png [workdir]
 # Houdini op: images (COP nodes) as textures. Builds a Copernicus network
 # (a colored checkerboard, a one-channel font mask, a sky ramp), then renders the
-# same scene with hdPbrt either reading the nodes through op: paths or reading
+# same scene with hdPunkRay either reading the nodes through op: paths or reading
 # the images Houdini's own rop_image COP saved to EXR. The two must agree.
 #   quad left:  UsdPreviewSurface diffuseColor <- UsdUVTexture(checkerboard)
 #   quad right: MaterialX standard_surface base_color <- ND_image_color3(font)

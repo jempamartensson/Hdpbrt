@@ -14,7 +14,7 @@ from pxr import Usd, UsdGeom, UsdImagingGL, Gf, Tf, CameraUtil
 
 stage = Usd.Stage.Open(sys.argv[1])
 n = int(sys.argv[2]) if len(sys.argv) > 2 and '=' not in sys.argv[2] else 8
-prm = UsdImagingGL.Engine.Parameters(); prm.rendererPluginId = 'HdPbrtRendererPlugin'
+prm = UsdImagingGL.Engine.Parameters(); prm.rendererPluginId = 'HdPunkRayRendererPlugin'
 eng = UsdImagingGL.Engine(prm)
 def parse(v):
     if v in ('true', 'false'): return v == 'true'

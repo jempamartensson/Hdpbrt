@@ -6,7 +6,7 @@ import os, subprocess, sys
 from pxr import Sdf, Usd
 
 out = sys.argv[1]
-stock = sys.argv[2] if len(sys.argv) > 2 else 'hdpbrt_synthetic_negative'
+stock = sys.argv[2] if len(sys.argv) > 2 else 'punkray_synthetic_negative'
 ev = float(sys.argv[3]) if len(sys.argv) > 3 else 0.0
 here = os.path.dirname(os.path.abspath(__file__))
 subprocess.run([sys.executable, os.path.join(here, '..', 'lens', 'make_lens_scene.py'), out, ''],

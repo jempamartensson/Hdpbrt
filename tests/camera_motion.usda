@@ -4,7 +4,7 @@
 # blurs. Generated from motion_scene.usda.
 # test_scene.usda with motion: the red sphere and three point instances move,
 # and the green quad "flag" deforms (its top edge rises), between frames 1 and 2; camera shutter 0..1. Render at frame 1:
-#   hython hydra_render.py HdPbrtRendererPlugin out.png motion_scene.usda 1
+#   hython hydra_render.py HdPunkRayRendererPlugin out.png motion_scene.usda 1
 (
     upAxis = "Y"
 )

@@ -1,7 +1,7 @@
 #usda 1.0
 # Curves and points: bspline hair with tapering widths, a pinned catmullRom arc,
 # a periodic linear square, a bezier ribbon (normals) and 30 points (spheres).
-# hython hydra_render.py HdPbrtRendererPlugin out.png curves_points.usda
+# hython hydra_render.py HdPunkRayRendererPlugin out.png curves_points.usda
 (
     defaultPrim = "World"
     upAxis = "Y"

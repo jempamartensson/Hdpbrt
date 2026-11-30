@@ -5,13 +5,13 @@ linking.03                                                     mean ratio  0.995
 linking.04                                                     mean ratio  0.973   rel RMSE  0.157   close
 linking.05                                                     mean ratio  0.971   rel RMSE  0.145   close
 match 2  close 2  differs 1  missing 0
-# Was 3 / 1 / 1 with subdivided spheres. hdPbrt's spheres now have their authored size;
+# Was 3 / 1 / 1 with subdivided spheres. hdPunkRay's spheres now have their authored size;
 # Typhoon's are ~10% small (dome_contact.usda: silhouette radius 42.25 px, exact 46.95,
-# hdPbrt 46.98), so the differences are rings at sphere outlines (frame 4 RMSE 0.061 ->
+# hdPunkRay 46.98), so the differences are rings at sphere outlines (frame 4 RMSE 0.061 ->
 # 0.157, frame 2 -- mostly black -- has half its squared error in 20 pixels). The links
 # themselves agree in every frame.
 
-# Before (subdivided implicit meshes in hdPbrt):
+# Before (subdivided implicit meshes in hdPunkRay):
 # run_linking.sh, 2026-11-25, 256 spp, direct lighting only (Typhoon via USDIMAGINGGL_ENGINE_ENABLE_SCENE_INDEX=0)
 # with point instancers (balls, cubes) linked as a whole
 linking.01                                                     mean ratio  0.985   rel RMSE  0.054   match
@@ -23,5 +23,5 @@ match 3  close 1  differs 1  missing 0
 #
 # Frames 2 (rect light alone, mostly black) and 5 (dome alone) are the low ones. Frame 5 is not
 # linking: Typhoon's objects are brighter in the dome's contact shadows (lower objects 0.75x;
-# darkest object pixel 5% of the brightest in Typhoon, 0.8% in hdPbrt), the same with the
+# darkest object pixel 5% of the brightest in Typhoon, 0.8% in hdPunkRay), the same with the
 # dome's floor link removed and without the point instancers (0.705x then). Not explained yet.

@@ -1,5 +1,5 @@
 IESNA:LM-63-2002
-[TEST] hdPbrt synthetic profile: ring.ies
+[TEST] hdPunkRay synthetic profile: ring.ies
 TILT=NONE
 1 1000 1 19 1 1 2 0 0 0
 1 1 100

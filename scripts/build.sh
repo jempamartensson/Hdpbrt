@@ -1,9 +1,9 @@
 #!/bin/bash
-# Build pbrt-v4 (with the hdPbrt patches) and the hdPbrt delegate.
+# Build pbrt-v4 (with the hdPunkRay patches) and the hdPunkRay delegate.
 #
 #   scripts/build.sh                 # Houdini flavor only
 #   BLENDER=1 scripts/build.sh       # also the Blender 5.3 flavor (see docs/BUILD_NOTES.md)
-#   GPU=1 scripts/build.sh           # also pbrt-hip (AMD GPUs: ROCm in $ROCM, HIPRT 3.2)
+#   GPU=1 scripts/build.sh           # also punkray-hip (AMD GPUs: ROCm in $ROCM, HIPRT 3.2)
 #   OIDN=0 scripts/build.sh          # without OpenImageDenoise (pbrt:denoise then warns)
 #
 # Variables: WORK (default ./_work: pbrt source + build dirs), PREFIX (default ./install),
@@ -51,30 +51,30 @@ cmake -G Ninja -S "$WORK/pbrt-v4" -B "$WORK/build/pbrt" -DCMAKE_BUILD_TYPE=Relea
       -DPBRT_OIDN_PATH="$OIDN_DIR"
 ninja -C "$WORK/build/pbrt" -j$J pbrt_exe imgtool
 
-# 2. hdPbrt for Houdini 22
-cmake -G Ninja -S "$ROOT" -B "$WORK/build/hdpbrt-houdini" -DHDPBRT_FLAVOR=houdini \
+# 2. hdPunkRay for Houdini 22
+cmake -G Ninja -S "$ROOT" -B "$WORK/build/punkray-houdini" -DPUNKRAY_FLAVOR=houdini \
       -DHFS="$HFS" -DPBRT_SOURCE="$WORK/pbrt-v4" -DCMAKE_INSTALL_PREFIX="$PREFIX/houdini"
-ninja -C "$WORK/build/hdpbrt-houdini" -j$J install
+ninja -C "$WORK/build/punkray-houdini" -j$J install
 flavors=houdini
 
-# 3. hdPbrt for Blender 5.3 (optional)
+# 3. hdPunkRay for Blender 5.3 (optional)
 if [ "${BLENDER:-0}" = 1 ]; then
   # Blender ships libosdCPU 3.7 but no headers; Houdini's are the same version.
   osd_include="$WORK/osd-include"
   mkdir -p "$osd_include"
   ln -sfn "$HFS/toolkit/include/opensubdiv" "$osd_include/opensubdiv"
-  cmake -G Ninja -S "$ROOT" -B "$WORK/build/hdpbrt-blender" -DHDPBRT_FLAVOR=blender \
+  cmake -G Ninja -S "$ROOT" -B "$WORK/build/punkray-blender" -DPUNKRAY_FLAVOR=blender \
         -DBLENDER_LIB="${BLENDER_LIB:-/opt/blender-5.3.0-linux-x64/lib}" \
         -DUSD_SOURCE="$USD_SOURCE" -DUSD_GENERATED="$ROOT/third_party/usd-blender-generated" \
         -DTBB_INCLUDE="$TBB_INCLUDE" \
         -DOSD_INCLUDE="${OSD_INCLUDE:-$osd_include}" \
         -DPYTHON_INCLUDE="${PYTHON_INCLUDE:-$HFS/python/include/python3.13}" \
         -DCMAKE_INSTALL_PREFIX="$PREFIX/blender"
-  ninja -C "$WORK/build/hdpbrt-blender" -j$J install
+  ninja -C "$WORK/build/punkray-blender" -j$J install
   flavors="houdini blender"
 fi
 
-# Optional: pbrt-hip, the HIP (AMD GPU) build with HIPRT traversal (pbrt:device gpu).
+# Optional: punkray-hip, the HIP (AMD GPU) build with HIPRT traversal (pbrt:device gpu).
 if [ "${GPU:-0}" = 1 ]; then
   ROCM=${ROCM:-/opt/rocm}
   GPU_TARGETS=${GPU_TARGETS:-gfx1151}
@@ -84,7 +84,7 @@ if [ "${GPU:-0}" = 1 ]; then
     git -C "$WORK/hiprt" checkout $HIPRT_COMMIT
   fi
   # BITCODE/BAKE_KERNEL off: libhiprt compiles its BVH-build kernels at run time
-  # from this tree (pbrt-hip points HIPRT_PATH here).
+  # from this tree (punkray-hip points HIPRT_PATH here).
   cmake -G Ninja -S "$WORK/hiprt" -B "$WORK/build/hiprt" -DCMAKE_BUILD_TYPE=Release \
         -DHIP_PATH="$ROCM" -DBITCODE=OFF -DBAKE_KERNEL=OFF -DGENERATE_BAKE_KERNEL=OFF
   ninja -C "$WORK/build/hiprt" -j$J
@@ -95,12 +95,12 @@ if [ "${GPU:-0}" = 1 ]; then
   ninja -C "$WORK/build/pbrt-hip" -j$J pbrt_exe
 fi
 
-# pbrt + imgtool next to each plugin (the delegate looks there first)
+# punkray + punkray-imgtool next to each plugin (the delegate looks there first)
 for f in $flavors; do
-  ln -sfn "$WORK/build/pbrt/pbrt" "$PREFIX/$f/pbrt"
-  [ "${GPU:-0}" = 1 ] && ln -sfn "$WORK/build/pbrt-hip/pbrt-hip" "$PREFIX/$f/pbrt-hip"
-  ln -sfn "$WORK/build/pbrt/imgtool" "$PREFIX/$f/imgtool"
+  ln -sfn "$WORK/build/pbrt/punkray" "$PREFIX/$f/punkray"
+  [ "${GPU:-0}" = 1 ] && ln -sfn "$WORK/build/pbrt-hip/punkray-hip" "$PREFIX/$f/punkray-hip"
+  ln -sfn "$WORK/build/pbrt/punkray-imgtool" "$PREFIX/$f/punkray-imgtool"
   # The VDB -> NanoVDB converter is built with the Houdini flavor; share it.
-  [ "$f" = houdini ] || ln -sfn "$PREFIX/houdini/hdpbrt_vdb2nvdb" "$PREFIX/$f/hdpbrt_vdb2nvdb"
+  [ "$f" = houdini ] || ln -sfn "$PREFIX/houdini/punkray_vdb2nvdb" "$PREFIX/$f/punkray_vdb2nvdb"
 done
 echo "built OK: $PREFIX"

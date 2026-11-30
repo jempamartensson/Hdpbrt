@@ -1,4 +1,4 @@
-# Compare hdPbrt renders with Typhoon reference images, frame by frame.
+# Compare hdPunkRay renders with Typhoon reference images, frame by frame.
 #
 #   python3 compare.py REF_DIR OUT_DIR SCENE [SCENE ...]
 #

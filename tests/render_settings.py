@@ -13,7 +13,7 @@ from pxr import Usd, UsdImagingGL, Sdf, Gf, Tf, CameraUtil
 out, scene, frame = sys.argv[1], sys.argv[2], float(sys.argv[3])
 stage = Usd.Stage.Open(scene)
 eng = UsdImagingGL.Engine()
-eng.SetRendererPlugin(os.environ.get('HDT_RENDERER', 'HdPbrtRendererPlugin'))
+eng.SetRendererPlugin(os.environ.get('HDT_RENDERER', 'HdPunkRayRendererPlugin'))
 def parse(v):
     if v in ('true', 'false'): return v == 'true'
     for f in (int, float):
@@ -38,13 +38,13 @@ while True:
     time.sleep(0.05)
 print('converged', eng.IsConverged(), '%.1fs' % (time.time() - t))
 
-# The final image is pbrt's own PFM: with HDPBRT_KEEP_TMP=1 it stays in the
-# delegate's temp dir (HDPBRT_TMPDIR). Convert the newest one to an sRGB PNG.
+# The final image is pbrt's own PFM: with PUNKRAY_KEEP_TMP=1 it stays in the
+# delegate's temp dir (PUNKRAY_TMPDIR). Convert the newest one to an sRGB PNG.
 import glob, struct, zlib
-pfms = sorted(glob.glob(os.path.join(os.environ.get('HDPBRT_TMPDIR', '/tmp'), 'hdpbrt-%d-*' % os.getpid(), 'render_*.pfm')),
+pfms = sorted(glob.glob(os.path.join(os.environ.get('PUNKRAY_TMPDIR', '/tmp'), 'punkray-%d-*' % os.getpid(), 'render_*.pfm')),
               key=os.path.getmtime)
 if not pfms:
-    sys.exit('no PFM found: run with HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR=<dir>')
+    sys.exit('no PFM found: run with PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR=<dir>')
 with open(pfms[-1], 'rb') as f:
     hdr = f.readline(); dims = f.readline().split(); scale = float(f.readline())
     pw, ph = int(dims[0]), int(dims[1])

@@ -1,6 +1,6 @@
 {
-    "HdPbrtRendererPlugin": {
+    "HdPunkRayRendererPlugin": {
         "valid": true,
-        "menulabel": "pbrt"
+        "menulabel": "Punk Ray"
     }
 }

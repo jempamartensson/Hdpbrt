@@ -1,4 +1,4 @@
-# hython tests/displacement/make_procedural_scene.py <outdir> [imgtool]
+# hython tests/displacement/make_procedural_scene.py <outdir> [punkray-imgtool]
 # Procedural displacement test scene (pbrt patch 41): MaterialX graphs with no
 # images, so the noise must match Karma's. A row of catmullClark spheres:
 # noise3d, fractal3d, worleynoise3d, cellnoise3d (steps) of the object-space
@@ -11,7 +11,7 @@ import math, os, struct, subprocess, sys
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade
 
 out = os.path.abspath(sys.argv[1])
-imgtool = sys.argv[2] if len(sys.argv) > 2 else 'imgtool'
+imgtool = sys.argv[2] if len(sys.argv) > 2 else 'punkray-imgtool'
 os.makedirs(out, exist_ok=True)
 # Stripes image for the tiledimage sphere.
 N = 128

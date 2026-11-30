@@ -1,11 +1,11 @@
 #!/bin/bash
-# hdPbrt's ACEScg working space vs Karma CPU (husk) under Houdini's ACES cg-config.
+# hdPunkRay's ACEScg working space vs Karma CPU (husk) under Houdini's ACES cg-config.
 #
 #   OUT=<work dir> tests/aces/run_aces.sh
 #
 # HYTHON (default "rez env houdini-22 hdpbrt -- hython"), HUSK_ENV (default
 # "rez env houdini-22 --"), OCIO_CG (default $HFS/packages/ocio/cg-config-*.ocio).
-# Prints Karma's and hdPbrt's mean centre color per scene (see CLAUDE.md,
+# Prints Karma's and hdPunkRay's mean centre color per scene (see CLAUDE.md,
 # "Working color space ACEScg", for the expected agreement).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,12 +27,12 @@ chmod +x "$OUT/husk.sh"
 $HUSK_ENV "$OUT/husk.sh"
 for s in "$OUT"/albedo_*.usda "$OUT"/light_*.usda; do
   n=$(basename "${s%.usda}"); tmp="$OUT/hdpbrt/tmp_$n"; rm -rf "$tmp"; mkdir -p "$tmp"
-  HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$tmp" $HYTHON "$here/../render_settings.py" "$tmp/out.png" "$s" 1 \
+  PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$tmp" $HYTHON "$here/../render_settings.py" "$tmp/out.png" "$s" 1 \
       pbrt:pixelSamples=256 > "$tmp.log" 2>&1
-  cp "$(ls -t "$tmp"/hdpbrt-*/render_*.pfm | head -1)" "$OUT/hdpbrt/$n.pfm"
+  cp "$(ls -t "$tmp"/punkray-*/render_*.pfm | head -1)" "$OUT/hdpbrt/$n.pfm"
 done
 cd "$OUT"
-printf '%-16s %-26s %s\n' scene "Karma (cg-config)" hdPbrt
+printf '%-16s %-26s %s\n' scene "Karma (cg-config)" hdPunkRay
 for k in karma/*.exr; do
   n=$(basename "${k%.exr}")
   kv=$($HYTHON "$here/read_center.py" "$k" 2>/dev/null | tail -1 | cut -d' ' -f2-)

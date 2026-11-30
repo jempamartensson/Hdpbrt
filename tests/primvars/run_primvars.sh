@@ -1,12 +1,12 @@
 #!/bin/bash
-# Varying primvars in surface shading: hdPbrt vs Karma CPU (husk) on
+# Varying primvars in surface shading: hdPunkRay vs Karma CPU (husk) on
 # make_primvar_scene.py's scene.
 #
 #   OUT=<work dir> tests/primvars/run_primvars.sh
 #
 # HYTHON (default "rez env houdini-22 hdpbrt -- hython"), HUSK_ENV (default
 # "rez env houdini-22 --"), IMGTOOL, SPP (default 128). Prints, per object,
-# the mean RGB of its box (hdPbrt / Karma) and the relative RMSE of the box
+# the mean RGB of its box (hdPunkRay / Karma) and the relative RMSE of the box
 # downsampled 4x4 (noise); and the same for a few patches whose colors come
 # from one primvar value (grid corners, checker faces, top/bottom of the
 # roughness sphere).
@@ -15,7 +15,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:?}"
 HYTHON=${HYTHON:-"rez env houdini-22 hdpbrt -- hython"}
 HUSK_ENV=${HUSK_ENV:-"rez env houdini-22 --"}
-IMGTOOL=${IMGTOOL:-imgtool}
+IMGTOOL=${IMGTOOL:-punkray-imgtool}
 SPP=${SPP:-128}
 mkdir -p "$OUT/karma" "$OUT/hdpbrt"
 $HYTHON "$here/make_primvar_scene.py" "$OUT" > "$OUT/make.log" 2>&1
@@ -36,7 +36,7 @@ boxes = json.load(open(sys.argv[3]))
 def down(a):
     hh, ww = a.shape[0] // 4 * 4, a.shape[1] // 4 * 4
     return a[:hh, :ww].reshape(hh // 4, 4, ww // 4, 4, 3).mean((1, 3))
-print('%-15s %-22s %-22s %-20s %s' % ('object', 'karma', 'hdPbrt', 'ratio', 'rel RMSE'))
+print('%-15s %-22s %-22s %-20s %s' % ('object', 'karma', 'hdPunkRay', 'ratio', 'rel RMSE'))
 for name, (x0, y0, x1, y1) in boxes.items():
     kb, hb = k[y0:y1, x0:x1], h[y0:y1, x0:x1]
     mk, mh = kb.mean((0, 1)), hb.mean((0, 1))
@@ -58,7 +58,7 @@ for name, fx, fy in (('unbound_grid', 0.12, 0.12), ('unbound_grid', 0.88, 0.88),
                      ('preview_fade', 0.85, 0.5), ('implicit_const', 0.5, 0.5),
                      ('missing', 0.5, 0.5)):
     pk, ph = patch(name, fx, fy)
-    print('  %-15s (%.2f, %.2f) karma %s hdPbrt %s' % (name, fx, fy, pk.round(3), ph.round(3)))
+    print('  %-15s (%.2f, %.2f) karma %s hdPunkRay %s' % (name, fx, fy, pk.round(3), ph.round(3)))
 PY
 
 # Curves, points and implicit prims (pbrt shape primvars).
@@ -67,7 +67,7 @@ $HYTHON "$here/make_curve_point_scene.py" "$OUT" > "$OUT/make_curves.log" 2>&1
     -o karma/curves_points.exr curves_points.usda > husk_curves.log 2>&1 )
 "$IMGTOOL" convert --channels R,G,B "$OUT/karma/curves_points.exr" --outfile "$OUT/karma/curves_points.pfm"
 ( cd "$OUT" && $HYTHON "$here/../typhoon/render_hdpbrt.py" curves_points.usda 1:1 "$OUT/hdpbrt" \
-    "pbrt:pixelSamples=$SPP" > hdpbrt_curves.log 2>&1 )
+    "pbrt:pixelSamples=$SPP" > punkray_curves.log 2>&1 )
 python3 - "$OUT/karma/curves_points.pfm" "$OUT/hdpbrt/curves_points-hdpbrt.0001.pfm" \
     "$OUT/curves_points_patches.json" <<'PY'
 import json, sys, numpy as np
@@ -76,15 +76,15 @@ def pfm(p):
         f.readline(); w, h = map(int, f.readline().split()); f.readline()
         return np.frombuffer(f.read(), dtype='<f4').reshape(h, w, 3)[::-1]
 k, h = pfm(sys.argv[1]), pfm(sys.argv[2])
-print('curves/points patches (value: the primvar there; ratio hdPbrt / Karma):')
+print('curves/points patches (value: the primvar there; ratio hdPunkRay / Karma):')
 for label, x, y, col in json.load(open(sys.argv[3])):
     pk = k[y - 2:y + 3, x - 2:x + 3].mean((0, 1)); ph = h[y - 2:y + 3, x - 2:x + 3].mean((0, 1))
-    print('  %-20s value %-18s karma %-22s hdPbrt %-22s ratio %s'
+    print('  %-20s value %-18s karma %-22s hdPunkRay %-22s ratio %s'
           % (label, np.round(col, 2), pk.round(3), ph.round(3), (ph / np.maximum(pk, 1e-4)).round(2)))
 PY
 
 # Every texturable input from a primvar: equals the same input set as a
-# constant (hdPbrt only). make_inputs_scene.py.
+# constant (hdPunkRay only). make_inputs_scene.py.
 $HYTHON "$here/make_inputs_scene.py" "$OUT" > "$OUT/make_inputs.log" 2>&1
 for v in a b pva pvb pv; do
   ( cd "$OUT" && $HYTHON "$here/../typhoon/render_hdpbrt.py" inputs_$v.usda 1:1 "$OUT/hdpbrt" \
@@ -109,7 +109,7 @@ PY
 
 # Per-instance primvars (pbrt patch 48): PointInstancers with instance-rate
 # displayColor / tint / rough / glow vs the same values as constant primvars
-# on separate meshes (hdPbrt only; must agree within noise).
+# on separate meshes (hdPunkRay only; must agree within noise).
 for m in "" flat; do $HYTHON "$here/make_instance_primvars_scene.py" "$OUT" $m > /dev/null; done
 for f in instance_primvars instance_primvars_flat; do
   ( cd "$OUT" && $HYTHON "$here/../typhoon/render_hdpbrt.py" $f.usda 1:1 "$OUT/hdpbrt" \

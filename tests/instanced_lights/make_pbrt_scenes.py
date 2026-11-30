@@ -6,7 +6,7 @@
 #                         quads pre-transformed
 #   moving2 / s00..s15    an instance under ActiveTransform / the average of 16
 #                         static renders at evenly spaced times
-#   movingN / n00..n15    the same with hdPbrt's N-key "hdpbrtmotionxforms"
+#   movingN / n00..n15    the same with hdPunkRay's N-key "hdpbrtmotionxforms"
 #   pvplain / pvinst      a primvar-textured emitter (patch 46) / instanced
 # A floor and a glossy sphere catch the light (light sampling and MIS).
 import os, struct, sys

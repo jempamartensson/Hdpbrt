@@ -80,7 +80,7 @@ def stock(name, kind, ei, illum, sens, gamma, dmin, dmax, dyes, mid=-1.0, grain=
         cc = {c: [dmin[i] + dmax[i] - v for v in cc[c]] for i, c in enumerate('rgb')}
     return {
         'name': name, 'synthetic': True,
-        'source': 'synthetic (hdPbrt tools/filmsim/make_synthetic_stock.py), not a real stock',
+        'source': 'synthetic (Punk Ray tools/filmsim/make_synthetic_stock.py), not a real stock',
         'type': kind, 'exposure_index': ei,
         'reference_illuminant': illum,
         'wavelengths_nm': WL,
@@ -109,15 +109,15 @@ def main():
     dyes_neg = {'c': c, 'm': m, 'y': y,
                 'base': [0.25 * math.exp(-(l - 360) / 120) + 0.05 for l in WL]}
     # equal layer contrast; D-min differs per layer (the orange mask)
-    neg = stock('hdPbrt synthetic negative (tungsten)', 'negative', 500,
+    neg = stock('Punk Ray synthetic negative (tungsten)', 'negative', 500,
                 {'type': 'blackbody', 'cct': 3200}, sens, gam,
                 [0.2, 0.6, 0.8], [2.2, 2.6, 2.8], dyes_neg,
                 halation={'strength': 0.04, 'radius_um': 250})
 
-    prt = stock('hdPbrt synthetic print', 'print', 0, {'type': 'blackbody', 'cct': 3200},
+    prt = stock('Punk Ray synthetic print', 'print', 0, {'type': 'blackbody', 'cct': 3200},
                 print_sens, [2.8, 2.8, 2.8],
                 [0.05, 0.05, 0.05], [3.2, 3.2, 3.2], dyes_print, mid=0.0, grain=0.0)
-    rev = stock('hdPbrt synthetic reversal (daylight)', 'reversal', 100,
+    rev = stock('Punk Ray synthetic reversal (daylight)', 'reversal', 100,
                 {'type': 'daylight', 'cct': 5500}, sens, [1.8, 1.8, 1.8],
                 [0.1, 0.1, 0.1], [3.3, 3.3, 3.3],
                 dict(zip('cmy', neutral_dyes(gauss(660, 110), gauss(545, 85), gauss(445, 75), 5500)),
@@ -127,8 +127,8 @@ def main():
     xs, ys = prt['characteristic_curve']['log_exposure'], prt['characteristic_curve']['density']['g']
     i = next(k for k in range(len(ys)) if ys[k] >= 1.0)
     prt['mid_grey_log_exposure'] = xs[i - 1] + (1.0 - ys[i - 1]) / (ys[i] - ys[i - 1]) * (xs[i] - xs[i - 1])
-    for st, fn in ((neg, 'hdpbrt_synthetic_negative.json'), (prt, 'hdpbrt_synthetic_print.json'),
-                   (rev, 'hdpbrt_synthetic_reversal.json')):
+    for st, fn in ((neg, 'punkray_synthetic_negative.json'), (prt, 'punkray_synthetic_print.json'),
+                   (rev, 'punkray_synthetic_reversal.json')):
         with open(os.path.join(OUT, fn), 'w') as f:
             json.dump(st, f, indent=1)
         print('wrote', fn)

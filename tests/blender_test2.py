@@ -2,8 +2,8 @@
 # blender -b --factory-startup --python blender_test2.py -- outdir
 import sys, os, time
 sys.path.insert(0, os.path.expanduser('~/dev/pbrt_hydra/hdPbrt/blender'))
-import bpy, hydra_pbrt
-hydra_pbrt.register()
+import bpy, hydra_punkray
+hydra_punkray.register()
 outdir = sys.argv[sys.argv.index('--') + 1]
 here = os.path.dirname(os.path.abspath(__file__))
 sc = bpy.context.scene
@@ -39,9 +39,9 @@ env.image = bpy.data.images.load('/opt/blender-5.3.0-linux-x64/5.3/datafiles/stu
 w.node_tree.links.new(env.outputs['Color'], w.node_tree.nodes['Background'].inputs['Color'])
 bpy.data.objects['Light'].data.energy = 300
 sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 480, 270, 100
-for engine in ('HYDRA_PBRT', 'CYCLES'):
+for engine in ('PUNKRAY', 'CYCLES'):
     sc.render.engine = engine
-    sc.hydra_pbrt.samples = 128
+    sc.punkray.samples = 128
     sc.cycles.samples = 128
     sc.cycles.device = 'CPU'
     sc.render.filepath = os.path.join(outdir, 'bl_%s.png' % engine.lower())

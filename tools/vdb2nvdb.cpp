@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// hdpbrt_vdb2nvdb: convert float grids of an OpenVDB file to a NanoVDB file
+// punkray_vdb2nvdb: convert float grids of an OpenVDB file to a NanoVDB file
 // for pbrt's "nanovdb" medium.
 //
-//   hdpbrt_vdb2nvdb in.vdb out.nvdb densityGrid [temperatureGrid]
+//   punkray_vdb2nvdb in.vdb out.nvdb densityGrid [temperatureGrid]
 //
 // The density grid is written as "density", the temperature grid (if given
 // and found) as "temperature" (pbrt's default grid names). The density
@@ -26,7 +26,7 @@ static openvdb::FloatGrid::Ptr readFloatGrid(openvdb::io::File &file, const std:
     openvdb::GridBase::Ptr base = file.readGrid(name);
     openvdb::FloatGrid::Ptr grid = openvdb::gridPtrCast<openvdb::FloatGrid>(base);
     if (!grid)
-        fprintf(stderr, "hdpbrt_vdb2nvdb: grid \"%s\" is not a float grid\n", name.c_str());
+        fprintf(stderr, "punkray_vdb2nvdb: grid \"%s\" is not a float grid\n", name.c_str());
     return grid;
 }
 
@@ -44,7 +44,7 @@ int main(int argc, char **argv)
         file.open(false);  // no delayed loading
         openvdb::FloatGrid::Ptr density = readFloatGrid(file, dname);
         if (!density) {
-            fprintf(stderr, "hdpbrt_vdb2nvdb: %s: no float grid \"%s\"\n", in.c_str(),
+            fprintf(stderr, "punkray_vdb2nvdb: %s: no float grid \"%s\"\n", in.c_str(),
                     dname.c_str());
             return 1;
         }
@@ -84,7 +84,7 @@ int main(int argc, char **argv)
                 wb.min().z(), wb.max().x(), wb.max().y(), wb.max().z());
         fclose(f);
     } catch (const std::exception &e) {
-        fprintf(stderr, "hdpbrt_vdb2nvdb: %s\n", e.what());
+        fprintf(stderr, "punkray_vdb2nvdb: %s\n", e.what());
         return 1;
     }
     return 0;

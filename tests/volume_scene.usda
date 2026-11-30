@@ -1,7 +1,7 @@
 #usda 1.0
 # Volume: Houdini's sample cloud (OpenVDB, density grid) over a ground plane.
 # Needs Houdini 22 installed at /opt/hfs22.0.508 for the VDB file.
-#   hython hydra_render.py HdPbrtRendererPlugin out.png volume_scene.usda
+#   hython hydra_render.py HdPunkRayRendererPlugin out.png volume_scene.usda
 (
     defaultPrim = "World"
     upAxis = "Y"

@@ -1,6 +1,6 @@
 #!/bin/bash
 # GPUPLAN H6: build the CPU and HIP pbrt binaries and run section 4 of
-# GPUPLAN.md (volpath vs CPU wavefront, then CPU wavefront vs pbrt-hip --gpu).
+# GPUPLAN.md (volpath vs CPU wavefront, then CPU wavefront vs punkray-hip --gpu).
 # Run it after every pbrt patch that touches shared code.
 #
 #   tests/gpu/run_all.sh
@@ -8,7 +8,7 @@
 # Variables (defaults for this machine):
 #   ROOT       the pbrt_hydra work tree            (~/dev/pbrt_hydra)
 #   CPU_BUILD  CPU pbrt build dir                  ($ROOT/build/pbrt)
-#   HIP_BUILD  HIP pbrt build dir (pbrt-hip)       ($ROOT/build/pbrt-hip)
+#   HIP_BUILD  HIP build dir (punkray-hip)         ($ROOT/build/pbrt-hip)
 #   WORK       scenes.txt and results              ($ROOT/gpu_work)
 #   OUT        this run's renders and report       ($WORK/run_<date>)
 #   SPP        samples per pixel                   (64)
@@ -58,14 +58,14 @@ say "scenes: $(wc -l < "$WORK/scenes.txt")"
 # Both comparisons share $OUT, so the CPU wavefront renders are reused.
 say "== volpath vs CPU wavefront"
 python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref volpath --test wavefront \
-  --pbrt "$CPU_BUILD/pbrt" --spp "$SPP" --aovs --guides > "$OUT/wavefront.log" 2>&1
+  --pbrt "$CPU_BUILD/punkray" --spp "$SPP" --aovs --guides > "$OUT/wavefront.log" 2>&1
 say "$(tail -1 "$OUT/wavefront.log")"
 grep -E " (FAIL|ERROR) " "$OUT/wavefront.log" | cut -c1-160 | tee -a "$report"
 grep -q " 0 fail, 0 error" "$OUT/wavefront.log" || status=1
 
 say "== CPU wavefront vs GPU"
 python3 "$here/compare_backends.py" "$WORK/scenes.txt" "$OUT" --ref wavefront --test gpu \
-  --pbrt "$CPU_BUILD/pbrt" --pbrt-test "$HIP_BUILD/pbrt-hip" --spp "$SPP" --aovs --guides \
+  --pbrt "$CPU_BUILD/punkray" --pbrt-test "$HIP_BUILD/punkray-hip" --spp "$SPP" --aovs --guides \
   --aov-tol 0.002 --depth-tol 1e-3 > "$OUT/gpu.log" 2>&1
 say "$(tail -1 "$OUT/gpu.log")"
 grep -E " (FAIL|ERROR) " "$OUT/gpu.log" | cut -c1-160 | tee -a "$report"

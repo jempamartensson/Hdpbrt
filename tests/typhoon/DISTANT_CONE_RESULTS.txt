@@ -32,7 +32,7 @@ distant_cone.10      235.17     272.49   1.159   0.997 / 0.063
 distant_cone.11      271.77     300.08   1.104   0.997 / 0.061
 distant_cone.12      932.82       0.04   0.000   0.997 / 0.064
 
-# ---- Before (subdivided implicit meshes in hdPbrt) ----
+# ---- Before (subdivided implicit meshes in hdPunkRay) ----
 # run_distant_cone.sh, 2026-11-25, 256 spp (Typhoon adaptive), direct lighting only
 distant_cone.01                                                mean ratio  0.992   rel RMSE  0.308   differs
 distant_cone.02                                                mean ratio  0.999   rel RMSE  0.283   differs

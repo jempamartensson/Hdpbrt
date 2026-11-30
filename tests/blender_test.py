@@ -2,8 +2,8 @@
 import sys, os, time
 sys.path.insert(0, os.path.expanduser('~/dev/pbrt_hydra/hdPbrt/blender'))
 import bpy
-import hydra_pbrt
-hydra_pbrt.register()
+import hydra_punkray
+hydra_punkray.register()
 out = sys.argv[sys.argv.index('--') + 1]
 
 sc = bpy.context.scene
@@ -23,10 +23,10 @@ b2.inputs['Base Color'].default_value = (1.0, 0.75, 0.3, 1); b2.inputs['Metallic
 b2.inputs['Roughness'].default_value = 0.15
 bpy.context.object.data.materials.append(gm)
 sc.world.color = (0.05, 0.05, 0.08)
-sc.render.engine = 'HYDRA_PBRT'
+sc.render.engine = 'PUNKRAY'
 sc.render.resolution_x, sc.render.resolution_y, sc.render.resolution_percentage = 480, 270, 100
-sc.hydra_pbrt.samples = 64
-sc.hydra_pbrt.export_path = os.path.splitext(out)[0] + '.pbrt'
+sc.punkray.samples = 64
+sc.punkray.export_path = os.path.splitext(out)[0] + '.pbrt'
 sc.render.filepath = out
 t = time.time()
 bpy.ops.render.render(write_still=True)

@@ -1,4 +1,4 @@
-# Measures Karma CPU's ND_blackbody (the table in hdPbrt/material.cpp,
+# Measures Karma CPU's ND_blackbody (the table in hdPunkRay/material.cpp,
 # _karmaBlackbody): renders unlit quads whose emission is blackbody(T) with husk
 # and prints the C table. Run with plain python3 inside a Houdini environment
 # (needs husk on PATH and pbrt's imgtool):

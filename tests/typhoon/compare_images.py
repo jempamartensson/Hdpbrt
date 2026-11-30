@@ -1,4 +1,4 @@
-# Compare hdPbrt material renders with Typhoon references, image by image.
+# Compare hdPunkRay material renders with Typhoon references, image by image.
 #
 #   python3 compare_images.py REF_DIR OUT_DIR
 #

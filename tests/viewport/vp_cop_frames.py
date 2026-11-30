@@ -7,7 +7,7 @@
 # test this (dome.stage() returns a new stage per cook with no change notices).
 import hou, os, time, sys
 from PySide6 import QtCore
-OUT = os.environ["VPT_OUT"]; RENDERER = os.environ.get("VPT_RENDERER", "pbrt"); WAIT = int(os.environ.get("VPT_WAIT", "20"))
+OUT = os.environ["VPT_OUT"]; RENDERER = os.environ.get("VPT_RENDERER", "Punk Ray"); WAIT = int(os.environ.get("VPT_WAIT", "20"))
 def log(*a):
     a = ("%.1f" % time.time(),) + a
     with open(OUT + ".log", "a") as f: f.write(" ".join(str(x) for x in a) + "\n")

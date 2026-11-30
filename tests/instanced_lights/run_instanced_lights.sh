@@ -1,19 +1,19 @@
 #!/bin/bash
 # Instanced and moving emitters (pbrt patch 47).
 #
-#   OUT=<work dir> PBRT=<pbrt> tests/instanced_lights/run_instanced_lights.sh
+#   OUT=<work dir> PBRT=<punkray> tests/instanced_lights/run_instanced_lights.sh
 #
 # 1. pbrt only (make_pbrt_scenes.py): pairs that must agree (plain vs
 #    instanced emitter, transformed instances vs pre-transformed meshes,
 #    motion vs the average of static renders, primvar emission instanced).
-# 2. Through hdPbrt (HYTHON, default "rez env houdini-22 hdpbrt -- hython"):
+# 2. Through hdPunkRay (HYTHON, default "rez env houdini-22 hdpbrt -- hython"):
 #    a PointInstancer of 100 emissive quads (plus a moving emitter) vs the
 #    same quads as separate meshes; and the time of 100000 instances.
 # Prints mean and region ratios (1 = equal, noise ~0.1-0.3%).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:?}"
-PBRT=${PBRT:-pbrt}
+PBRT=${PBRT:-punkray}
 HYTHON=${HYTHON:-"rez env houdini-22 hdpbrt -- hython"}
 mkdir -p "$OUT/pbrt" "$OUT/hdpbrt"
 python3 "$here/make_pbrt_scenes.py" "$OUT/pbrt" > /dev/null
@@ -59,6 +59,6 @@ k = 16
 def down(x):
     hh, ww = x.shape[0] // k * k, x.shape[1] // k * k
     return x[:hh, :ww].reshape(hh // k, k, ww // k, k, 3).mean((1, 3))
-print('hdPbrt PointInstancer / separate meshes: mean %.4f, 16x16-block rel RMSE %.4f'
+print('hdPunkRay PointInstancer / separate meshes: mean %.4f, 16x16-block rel RMSE %.4f'
       % (b.mean() / a.mean(), np.sqrt(((down(a) - down(b)) ** 2).mean()) / down(a).mean()))
 PY

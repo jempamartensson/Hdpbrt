@@ -1,6 +1,6 @@
 # tests/aces/run_aces.sh, 2026-11-26 (Karma CPU 22.0.508 under cg-config-v3.0.0_aces-v2.0;
-# hdPbrt working space ACEScg, 256 spp). Mean centre color, ACEScg.
-scene            Karma (cg-config)          hdPbrt
+# hdPunkRay working space ACEScg, 256 spp). Mean centre color, ACEScg.
+scene            Karma (cg-config)          hdPunkRay
 albedo_const     0.6101 0.0699 0.0205       0.6144 0.0695 0.0198
 albedo_exr709    0.6100 0.0699 0.0205       0.6242 0.0711 0.0203
 albedo_exrap1    0.6100 0.0699 0.0205       0.6356 0.1428 0.0041   (Karma ignores the AP1 label)

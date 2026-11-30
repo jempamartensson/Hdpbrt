@@ -13,7 +13,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (63 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (64 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -393,14 +393,15 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
   and `dso/usd_plugins/plugInfo.json`.
 - hython FrameRecorder tests (`test/hydra_render.py`) don't catch viewport problems. Use the
   live-viewport test.
-- Husk: Jens has a Houdini **Indie** licence since 2026-11-29. Under Apprentice, husk refused
-  third-party delegates. Indie allows them, so husk can render hdPbrt, but it **hasn't been run
-  yet**. Once it works, record the exact command here and prefer husk for batch tests: it goes
-  through Solaris's own render path (Render Settings prims, render products/AOVs, frame ranges)
-  and runs Karma and hdPbrt under one harness. Starting point (check flags with `husk --help`):
-  `husk -R HdPbrtRendererPlugin -s /Render/<settings> -o out.exr scene.usda`. husk can't select
-  variants; use a wrapper layer (e.g. `tests/spectral/prism/prism_through_prism.usda`). Indie
-  caps render resolution at 4K.
+- Husk: Jens has a Houdini **Indie** licence since 2026-11-29 (Apprentice refused third-party
+  delegates). husk renders Punk Ray (checked 2026-11-30):
+  `rez env houdini-22 hdpbrt -- husk -R HdPunkRayRendererPlugin -c /World/cam -o out.exr --res 320 240 tests/cycles_scene.usda`
+  (or `-s /Render/<settings>` when the stage has a RenderSettings prim). The EXR carries
+  `"__delegate": "HdPunkRayRendererPlugin"`; an unknown `-R` fails with "Unable to load render
+  plugin". Prefer husk for batch tests: it goes through Solaris's own render path (Render
+  Settings prims, render products/AOVs, frame ranges) and runs Karma and Punk Ray under one
+  harness. husk can't select variants; use a wrapper layer (e.g.
+  `tests/spectral/prism/prism_through_prism.usda`). Indie caps render resolution at 4K.
 
 ## Live-viewport test (without touching Jens's desktop)
 
@@ -1088,3 +1089,7 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   changes every frame (simulations). Test: `tests/velocity_scene.usda` at frame 1 (red "sim"
   changes count and has velocities: blurred 1 unit/frame; blue "still" without velocities:
   sharp); `docs/images/velocity_blur.png`.
+- Punk Ray rename, phases R1-R3 (2026-11-30, see RENAMEPLAN.md Progress): binaries, banner,
+  delegate, plugin, env vars (PUNKRAY_*, old HDPBRT_* still read with a warning), Houdini and
+  Blender front ends renamed; pixel output unchanged. Scene-format names in the fork (R4),
+  licence notices (R5) and docs (R6) are next.

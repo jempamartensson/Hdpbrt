@@ -1,6 +1,6 @@
 #!/bin/bash
 # Render the material fixtures of Typhoon's test suite with Typhoon (as clean
-# references: firefly/caustics clamps off, caustics on, 256 spp) and with hdPbrt,
+# references: firefly/caustics clamps off, caustics on, 256 spp) and with hdPunkRay,
 # then compare.
 #
 #   SUITE=<typhoon-test-suite> TYPHOON=<openusd-typhoon checkout, built> OUT=<work dir> \
@@ -14,7 +14,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 : "${SUITE:?}" "${TYPHOON:?}" "${OUT:?}"
 PIXI=${PIXI:-pixi}
 HYTHON=${HYTHON:-"rez env houdini-22 hdpbrt -- hython"}
-IMGTOOL=${IMGTOOL:-imgtool}
+IMGTOOL=${IMGTOOL:-punkray-imgtool}
 SPP=${SPP:-256}
 groups=${*:-pbr open_pbr standard_surface}
 mkdir -p "$OUT/typhoon" "$OUT/ref" "$OUT/hdpbrt" "$OUT/tmp"
@@ -30,7 +30,7 @@ for g in $groups; do
       [ -n "$exr" ] && "$IMGTOOL" convert --channels R,G,B "$exr" --outfile "$OUT/ref/$name.pfm"
     fi
     stem=$(basename "${usd%.usda}")
-    HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR="$OUT/tmp" $HYTHON "$here/render_hdpbrt.py" "$usd" 1:1 \
+    PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$OUT/tmp" $HYTHON "$here/render_hdpbrt.py" "$usd" 1:1 \
       "$OUT/hdpbrt/$g" pbrt:maxDepth=16 pbrt:pixelSamples=$SPP > "$OUT/hdpbrt/$name.log" 2>&1 \
       && mv "$OUT/hdpbrt/$g/$stem-hdpbrt.0001.pfm" "$OUT/hdpbrt/$name.pfm" || echo "hdpbrt failed: $name"
   done

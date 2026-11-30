@@ -1,4 +1,4 @@
-# hython tests/displacement/make_vector_scene.py <outdir> [imgtool]
+# hython tests/displacement/make_vector_scene.py <outdir> [punkray-imgtool]
 # Vector displacement test scene (MaterialX ND_displacement_vector3, a vector
 # in (dPdu, dPdv, N) space): a ground grid of mushrooms (overhangs that a
 # height map can't make; raw signed vectors -> multiply_vector3FA) and a
@@ -9,7 +9,7 @@ import math, os, struct, subprocess, sys
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdLux, UsdRender, UsdShade
 
 out = os.path.abspath(sys.argv[1])
-imgtool = sys.argv[2] if len(sys.argv) > 2 else 'imgtool'
+imgtool = sys.argv[2] if len(sys.argv) > 2 else 'punkray-imgtool'
 os.makedirs(out, exist_ok=True)
 
 

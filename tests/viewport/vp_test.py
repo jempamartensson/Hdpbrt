@@ -1,7 +1,7 @@
 import hou, os, time
 from PySide6 import QtCore
 OUT = os.environ["VPT_OUT"]
-RENDERER = os.environ.get("VPT_RENDERER", "pbrt")
+RENDERER = os.environ.get("VPT_RENDERER", "Punk Ray")
 WAIT = int(os.environ.get("VPT_WAIT", "40"))
 DOME = os.environ.get("VPT_DOME", "1") != "0"  # 0: no dome (tests alpha)
 def log(*a):

@@ -10,7 +10,7 @@
 #   frame 5  f/11                           -> 0.4735
 #   frame 6  responsivity 2                 -> 0.4476
 #   frame 7  default exposure (scale 1)     -> 5729.6
-# Render with render_hdpbrt.py (hdPbrt) or `usdrender -r Embree` (Typhoon).
+# Render with render_hdpbrt.py (hdPunkRay) or `usdrender -r Embree` (Typhoon).
 (
     defaultPrim = "World"
     endTimeCode = 7

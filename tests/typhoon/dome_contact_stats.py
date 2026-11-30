@@ -25,7 +25,7 @@ for frame in (1, 2):
     names = [f'{sys.argv[i]}/dome_contact.{frame:02d}.pfm' for i in (1, 2)]
     ty, hp = rpfm(names[0]), rpfm(names[1])
     pred = 0.8 * (1 + ny) / 2 if frame == 1 else np.full_like(ny, 0.8)
-    print(f'frame {frame} ({"floor" if frame == 1 else "no floor"}): n.y bin, analytic, ref (ratio), hdPbrt (ratio)')
+    print(f'frame {frame} ({"floor" if frame == 1 else "no floor"}): n.y bin, analytic, ref (ratio), hdPunkRay (ratio)')
     for lo in np.arange(-0.8, 0.8, 0.2):
         m = inner & (ny >= lo) & (ny < lo + 0.2)
         a = pred[m].mean()

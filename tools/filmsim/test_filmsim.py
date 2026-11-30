@@ -10,9 +10,9 @@ sys.path.insert(0, HERE)
 import filmsim as F
 
 DATA = os.path.join(HERE, '..', '..', 'data', 'film')
-neg = F.Stock(os.path.join(DATA, 'hdpbrt_synthetic_negative.json'))
-prt = F.Stock(os.path.join(DATA, 'hdpbrt_synthetic_print.json'))
-rev = F.Stock(os.path.join(DATA, 'hdpbrt_synthetic_reversal.json'))
+neg = F.Stock(os.path.join(DATA, 'punkray_synthetic_negative.json'))
+prt = F.Stock(os.path.join(DATA, 'punkray_synthetic_print.json'))
+rev = F.Stock(os.path.join(DATA, 'punkray_synthetic_reversal.json'))
 ok = True
 
 
@@ -79,15 +79,15 @@ with tempfile.TemporaryDirectory() as td:
     F.write_pfm(os.path.join(td, 'in.pfm'), img)
     t = time.time()
     subprocess.run([sys.executable, os.path.join(HERE, 'filmsim.py'), os.path.join(td, 'in.pfm'),
-                    os.path.join(td, 'out.pfm'), '--stock', os.path.join(DATA, 'hdpbrt_synthetic_negative.json'),
-                    '--print', os.path.join(DATA, 'hdpbrt_synthetic_print.json')], check=True,
+                    os.path.join(td, 'out.pfm'), '--stock', os.path.join(DATA, 'punkray_synthetic_negative.json'),
+                    '--print', os.path.join(DATA, 'punkray_synthetic_print.json')], check=True,
                    capture_output=True)
     dt = time.time() - t
     check('4K post pass in seconds', dt < 60, '%.1f s' % dt)
 
 # Real stocks, when converted locally (tools/filmsim/import_spektrafilm.py;
 # not shipped): Vision3 negatives printed on 2383, greys around mid grey.
-real = os.environ.get('HDPBRT_FILM_DIR')
+real = os.environ.get('PUNKRAY_FILM_DIR')
 if real and os.path.exists(os.path.join(real, 'kodak_2383.json')):
     p2383 = F.Stock(os.path.join(real, 'kodak_2383.json'))
     for name in ('kodak_vision3_50d', 'kodak_vision3_250d', 'kodak_vision3_200t', 'kodak_vision3_500t'):
@@ -99,6 +99,6 @@ if real and os.path.exists(os.path.join(real, 'kodak_2383.json')):
         check('%s -> 2383: greys -1..+3 stops' % name, chr_[5:10].max() < 0.07,
               'chroma -3..+3 %s' % np.round(chr_[3:10], 3).tolist())
 else:
-    print('info  no converted real stocks (set HDPBRT_FILM_DIR after import_spektrafilm.py)')
+    print('info  no converted real stocks (set PUNKRAY_FILM_DIR after import_spektrafilm.py)')
 
 sys.exit(0 if ok else 1)

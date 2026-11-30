@@ -40,7 +40,7 @@ ap.add_argument('scenes')
 ap.add_argument('outdir')
 ap.add_argument('--ref', default='volpath')
 ap.add_argument('--test', default='wavefront')
-ap.add_argument('--pbrt', default='pbrt')
+ap.add_argument('--pbrt', default='punkray')
 ap.add_argument('--pbrt-test', default=None)
 ap.add_argument('--spp', type=int, default=64)
 ap.add_argument('--filter', default=None)
@@ -64,7 +64,7 @@ for k in ('pbrt', 'pbrt_test'):
     if v and os.sep in v:
         setattr(args, k, os.path.abspath(v))
 
-# hybrid: GPU kernels with CPU ray tracing (GPUPLAN H2, pbrt-hip --gpu-hybrid).
+# hybrid: GPU kernels with CPU ray tracing (GPUPLAN H2, punkray-hip --gpu-hybrid).
 FLAGS = {'volpath': [], 'wavefront': ['--wavefront'], 'gpu': ['--gpu'],
          'hybrid': ['--gpu-hybrid']}
 

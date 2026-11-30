@@ -2,7 +2,7 @@
 # Light linking: a warm rect light linked only to the red sphere (the ground and
 # the blue sphere get none of it), and a sun whose shadow link excludes the blue
 # sphere (the blue sphere casts no sun shadow; the red one does).
-# hython hydra_render.py HdPbrtRendererPlugin out.png linking_scene.usda
+# hython hydra_render.py HdPunkRayRendererPlugin out.png linking_scene.usda
 (
     defaultPrim = "World"
     upAxis = "Y"

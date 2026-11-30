@@ -65,7 +65,7 @@ if not splats_only:
     dome = UsdLux.DomeLight.Define(stage, '/World/sky'); dome.CreateIntensityAttr(0.3)
 
 else:
-    # a black dome: hdPbrt then adds no default environment (black background)
+    # a black dome: hdPunkRay then adds no default environment (black background)
     UsdLux.DomeLight.Define(stage, '/World/black').CreateIntensityAttr(0.0)
 
 cam = UsdGeom.Camera.Define(stage, '/World/cam')

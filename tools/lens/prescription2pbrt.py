@@ -362,7 +362,7 @@ def write(surfaces, path, extended):
     lines = []
     if extended:
         lines.append('# hdpbrt-lens 2')
-    lines.append('# written by hdPbrt tools/lens/prescription2pbrt.py')
+    lines.append('# written by hdPunkRay tools/lens/prescription2pbrt.py')
     lines.append('#  radius  thickness  nd  aperture' + ('  [vd= sellmeier= k= a=]' if extended else ''))
     for s in surfaces:
         if s.stop:
