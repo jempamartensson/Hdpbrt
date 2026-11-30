@@ -1,0 +1,28 @@
+# Nightly build + GPU/CPU comparison on Jens's machine (self-hosted runner, gfx1151).
+# Only scheduled or started by hand: the repo is public, so nothing here runs on pull
+# requests (a fork's code must never reach this machine). See tests/ci/README.md.
+name: nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'  # 02:00 UTC = 03:00 CET
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  gpu:
+    if: github.repository == 'jempamartensson/Punk-Ray'
+    runs-on: [self-hosted, linux, x64, gfx1151]
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and compare
+        run: tests/ci/nightly.sh

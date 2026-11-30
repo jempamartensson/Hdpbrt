@@ -770,8 +770,11 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   Checked in the live viewport (wavefront): image, no-dome alpha, all 7 vp_pick.py picks.
   `tests/gpu/compare_backends.py --aovs` compares depth/ids/coverage between integrators.
   `tests/gpu/run_all.sh` builds the CPU and HIP binaries and runs both comparisons (volpath vs
-  CPU wavefront, CPU wavefront vs GPU); run it after any pbrt patch touching shared code. No CI
-  runner is set up.
+  CPU wavefront, CPU wavefront vs GPU); run it after any pbrt patch touching shared code. A self-hosted
+  GitHub Actions runner (`~/dev/pbrt_hydra/ci/runner`, user unit `punkray-runner`) runs
+  `tests/ci/nightly.sh` nightly: `build.sh GPU=1` from `patches/` in `ci/work`, then run_all.sh
+  and camera_moves.py on those binaries (`tests/ci/README.md`; schedule/manual only, the repo is
+  public: never add a `pull_request` trigger).
 - Per-object dicing (2026-11-27, Punk Ray only): constant primvars `pbrt:dicingRate` /
   `pbrt_dicingRate` (pixels, over the render setting), `karma:object:dicingquality` (divides
   the rate, min 0.01; Karma's meaning: 2 = twice as fine) and `pbrt:dicingMaxTriangles` /

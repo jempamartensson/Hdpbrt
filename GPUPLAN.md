@@ -439,6 +439,7 @@ pass the live-viewport test.
   every pbrt patch that touches shared code.
 - Optional: a self-hosted GitHub Actions runner on this machine running the script nightly. If
   so, note it in `CLAUDE.md`.
+  Set up 2026-11-30: `.github/workflows/nightly.yml` -> `tests/ci/nightly.sh` (see `tests/ci/README.md`).
 
 ---
 
