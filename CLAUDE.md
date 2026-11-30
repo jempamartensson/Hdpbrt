@@ -4,9 +4,8 @@ Punk Ray (formerly hdPbrt) is a spectral renderer based on pbrt-v4 with a Hydra 
 delegate (HdPunkRay), used from Houdini 22 Solaris (Indie licence since 2026-11-29; Apprentice
 before) and Blender 5.3. It renders on the CPU and, through HIP (`punkray-hip`, GPUPLAN.md),
 on the Strix Halo iGPU (gfx1151, 128 GB shared memory). Discrete GPUs aren't tested yet
-(`HWPLAN.md`). This repo is `git@github.com:jempamartensson/Hdpbrt.git` (branch `main`; to
-become `PunkRay` once Jens renames it on GitHub, then `git remote set-url origin
-git@github.com:jempamartensson/PunkRay.git`). The local folder is still
+(`HWPLAN.md`). This repo is `git@github.com:jempamartensson/Punk-Ray.git` (branch `main`;
+renamed from `Hdpbrt` on 2026-11-30, GitHub redirects the old URL). The local folder is still
 `~/dev/pbrt_hydra/hdPbrt`. It pushes over SSH with `~/.ssh/id_ed25519`, which is on Jens's
 GitHub. There are no HTTPS credentials and no `gh`.
 

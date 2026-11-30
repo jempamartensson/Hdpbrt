@@ -27,7 +27,7 @@ Defaults for everything Jens didn't specify (change them here before starting if
 - Other tools: `imgtool` becomes `punkray-imgtool`, so it can't be confused with a stock pbrt
   install on PATH; `hdpbrt_vdb2nvdb` becomes `punkray_vdb2nvdb`.
 - Houdini and Blender menu label: **Punk Ray**.
-- Repo: GitHub `jempamartensson/Hdpbrt` is renamed to `jempamartensson/PunkRay`. GitHub
+- Repo: GitHub `jempamartensson/Hdpbrt` is renamed to `jempamartensson/Punk-Ray` (done 2026-11-30). GitHub
   redirects the old URL. Update `origin` afterwards.
 - Local folders (`~/dev/pbrt_hydra`, `.../hdPbrt`) **stay as they are** for now. R7 is optional.
 
@@ -308,8 +308,8 @@ You changed the files".
    only where the name appears. In CLAUDE.md's intro, say "Punk Ray (formerly hdPbrt)" once,
    so older notes still make sense.
 3. GitHub:
-   - Rename the repo to `PunkRay` in its settings. Jens does this; no `gh` here.
-   - Then `git remote set-url origin git@github.com:jempamartensson/PunkRay.git` and update the
+   - Rename the repo to `Punk-Ray` in its settings (done 2026-11-30). Jens does this; no `gh` here.
+   - Then `git remote set-url origin git@github.com:jempamartensson/Punk-Ray.git` (done) and update the
      remote URL in CLAUDE.md.
 4. Things outside the repo that Jens updates himself (list them for him at the end; don't edit
    them):
