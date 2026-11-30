@@ -575,6 +575,10 @@ bool HdPbrtRenderDelegate::_CookHoudiniImage(const std::string &opPath, _Houdini
         img.ok = false;
     } else {
         img.ok = ok;
+        // The file keeps its name: the scene must change too, or a persistent
+        // pbrt (L4 B) would keep the world with the old image.
+        if (ok && !ctx.tmp.empty())
+            ++_fileEpoch;
     }
     if (!img.ok) {
         TF_WARN("hdPbrt: Houdini image %s: %s", opPath.c_str(), error.c_str());
@@ -905,6 +909,10 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
     os << "\n";
 
     os << "WorldBegin\n";
+    // Files rewritten under the same name (COP images) so far: part of the
+    // world a persistent pbrt compares (GPUPLAN L4 B).
+    if (_fileEpoch > 0)
+        os << "# hdpbrt rewritten files " << _fileEpoch.load() << "\n";
     HdPbrtWriteContext ctx;
     // Screen-space dicing: the screen window is in tan units (fov 90) or
     // camera-space units (orthographic), so its width over xres is a pixel.
@@ -986,8 +994,26 @@ bool HdPbrtRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &v
                     !haveHip ? ("no " + hip).c_str() : "no AMD GPU (/dev/kfd)");
         }
     }
-    _gpuName.clear();
-    return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra);
+    // The GPU line is in the log of the render that started pbrt; a persistent
+    // pbrt's later renders don't print it again, so keep the name while the
+    // command line (executable, device) stays the same.
+    std::string gpuKey = exe;
+    for (const std::string &a : extra)
+        gpuKey += " " + a;
+    if (gpuKey != _gpuNameKey) {
+        _gpuName.clear();
+        _gpuNameKey = gpuKey;
+    }
+    // GPUPLAN L4 B: pbrt stays between renders and keeps the built world when
+    // only the camera (film, sampler) changed; HDPBRT_PERSISTENT=0 starts a
+    // new pbrt for every render. L4 A: on the GPU a new pbrt comes from a warm
+    // spare (process and HIP start-up done ahead, ~0.25 s); on the CPU start-up
+    // is a few ms, so no spare. HDPBRT_WARM_SPARE=0 turns it off.
+    const bool persistent = TfGetenv("HDPBRT_PERSISTENT", "1") != "0";
+    const bool warmSpare =
+        _renderDevice == "gpu" && TfGetenv("HDPBRT_WARM_SPARE", "1") != "0";
+    return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra,
+                          persistent, warmSpare);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE

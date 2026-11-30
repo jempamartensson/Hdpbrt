@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -55,6 +56,12 @@ PbrtSession::PbrtSession()
 PbrtSession::~PbrtSession()
 {
     Stop();
+    {
+        std::lock_guard<std::mutex> lock(_procMutex);
+        _Kill(&_active);
+        _Kill(&_spare);
+        _pid = 0;
+    }
     _quit = true;
     if (_thread.joinable())
         _thread.join();
@@ -67,43 +74,9 @@ double PbrtSession::ElapsedSeconds() const
     return _startTime > 0 ? _Now() - _startTime : 0.0;
 }
 
-bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile,
-                        const std::string &outputPfm, const std::string &logFile,
-                        int width, int height, int nThreads,
-                        const std::vector<std::string> &extraArgs)
+pid_t PbrtSession::_Spawn(const std::vector<std::string> &args, int stdinFd,
+                          const std::string &logFile)
 {
-    Stop();
-    if (_listenFd < 0)
-        return false;
-
-    {
-        std::lock_guard<std::mutex> lock(_imageMutex);
-        _width = width;
-        _height = height;
-        _image.assign(size_t(width) * height * 3, 0.f);
-        _depth.assign(size_t(width) * height, std::numeric_limits<float>::infinity());
-        _primIds.assign(size_t(width) * height, -1.f);
-        _instanceIds.assign(size_t(width) * height, -1.f);
-        _alpha.assign(size_t(width) * height, 1.f);
-        _hasData = false;
-        _hasDepth = false;
-        _hasIds = false;
-        _hasAlpha = false;
-    }
-    _outputPfm = outputPfm;
-    _logFile = logFile;
-    unlink(outputPfm.c_str());
-
-    std::string display = "127.0.0.1:" + std::to_string(_port);
-    std::string threads = std::to_string(nThreads > 0 ? nThreads : 0);
-    std::vector<std::string> args = {pbrtExe, "--display-server", display};
-    if (nThreads > 0) {
-        args.push_back("--nthreads");
-        args.push_back(threads);
-    }
-    for (const std::string &a : extraArgs)
-        args.push_back(a);
-    args.push_back(sceneFile);
     std::vector<char *> argv;
     for (auto &a : args)
         argv.push_back(const_cast<char *>(a.c_str()));
@@ -130,7 +103,10 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     posix_spawn_file_actions_addopen(&fa, 1, logFile.c_str(),
                                      O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&fa, 1, 2);
-    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    if (stdinFd >= 0)
+        posix_spawn_file_actions_adddup2(&fa, stdinFd, 0);
+    else
+        posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
 
     posix_spawnattr_t attr;
     posix_spawnattr_init(&attr);
@@ -142,14 +118,201 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     posix_spawnattr_setsigdefault(&attr, &all);
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF);
 
-    std::lock_guard<std::mutex> lock(_procMutex);
     pid_t pid = 0;
-    int rc = posix_spawn(&pid, pbrtExe.c_str(), &fa, &attr, argv.data(), envp.data());
+    int rc = posix_spawn(&pid, args[0].c_str(), &fa, &attr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&fa);
     posix_spawnattr_destroy(&attr);
     if (rc != 0) {
-        fprintf(stderr, "hdPbrt: failed to start %s: %s\n", pbrtExe.c_str(),
-                strerror(rc));
+        fprintf(stderr, "hdPbrt: failed to start %s: %s\n", args[0].c_str(), strerror(rc));
+        return 0;
+    }
+    return pid;
+}
+
+PbrtSession::Proc PbrtSession::_SpawnServe(const std::vector<std::string> &args,
+                                           const std::string &key,
+                                           const std::string &logFile)
+{
+    Proc p;
+    int fds[2];
+    if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) != 0)
+        return p;
+    std::vector<std::string> serveArgs = args;
+    serveArgs.push_back("--serve");
+    serveArgs.push_back("--persistent");
+    p.pid = _Spawn(serveArgs, fds[1], logFile);
+    close(fds[1]);
+    if (p.pid <= 0) {
+        close(fds[0]);
+        p.pid = 0;
+        return p;
+    }
+    p.fd = fds[0];
+    p.key = key;
+    p.log = logFile;
+    return p;
+}
+
+void PbrtSession::_Kill(Proc *p)
+{
+    if (p->pid > 0) {
+        kill(p->pid, SIGKILL);
+        int status = 0;
+        waitpid(p->pid, &status, 0);
+    }
+    if (p->fd >= 0)
+        close(p->fd);
+    *p = Proc();
+}
+
+
+bool PbrtSession::_Send(const Proc &p, const std::string &line)
+{
+    const std::string l = line + "\n";
+    return p.fd >= 0 && send(p.fd, l.data(), l.size(), MSG_NOSIGNAL) == (ssize_t)l.size();
+}
+
+std::string PbrtSession::_WaitReply(const std::vector<std::string> &prefixes, double timeout)
+{
+    const double end = _Now() + timeout;
+    std::unique_lock<std::mutex> lock(_replyMutex);
+    while (true) {
+        while (!_replies.empty()) {
+            std::string r = _replies.front();
+            _replies.pop_front();
+            for (const std::string &pre : prefixes)
+                if (r.compare(0, pre.size(), pre) == 0)
+                    return r;
+        }
+        if (_Now() >= end || _quit)
+            return {};
+        if (_active.pid <= 0)
+            return {};  // it exited (_Reap)
+        _replyCondition.wait_for(lock, std::chrono::milliseconds(10));
+    }
+}
+
+bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile,
+                        const std::string &outputPfm, const std::string &logFile,
+                        int width, int height, int nThreads,
+                        const std::vector<std::string> &extraArgs, bool persistent,
+                        bool warmSpare)
+{
+    Stop();
+    if (_listenFd < 0)
+        return false;
+
+    {
+        std::lock_guard<std::mutex> lock(_imageMutex);
+        _width = width;
+        _height = height;
+        _image.assign(size_t(width) * height * 3, 0.f);
+        _depth.assign(size_t(width) * height, std::numeric_limits<float>::infinity());
+        _primIds.assign(size_t(width) * height, -1.f);
+        _instanceIds.assign(size_t(width) * height, -1.f);
+        _alpha.assign(size_t(width) * height, 1.f);
+        _hasData = false;
+        _hasDepth = false;
+        _hasIds = false;
+        _hasAlpha = false;
+        _displayTitle = outputPfm;
+    }
+    _outputPfm = outputPfm;
+    _logFile = logFile;
+    unlink(outputPfm.c_str());
+
+    std::string display = "127.0.0.1:" + std::to_string(_port);
+    std::vector<std::string> args = {pbrtExe, "--display-server", display};
+    if (nThreads > 0) {
+        args.push_back("--nthreads");
+        args.push_back(std::to_string(nThreads));
+    }
+    for (const std::string &a : extraArgs)
+        args.push_back(a);
+    std::string key;
+    for (const std::string &a : args)
+        key += a + '\n';
+    const std::string logDir = logFile.substr(0, logFile.find_last_of('/'));
+    const std::string renderLine = "render\t" + logFile + "\t" + sceneFile;
+
+    std::unique_lock<std::mutex> lock(_procMutex);
+    if (!persistent || !warmSpare || _spare.key != key)
+        _Kill(&_spare);
+    if (_active.pid > 0 && (!persistent || _active.fd < 0 || _active.key != key))
+        _Kill(&_active);
+
+    // GPUPLAN L4 B: the persistent pbrt keeps its world for a camera-only change.
+    if (_active.pid > 0) {
+        {
+            std::lock_guard<std::mutex> rl(_replyMutex);
+            _replies.clear();
+        }
+        if (FILE *f = fopen(logFile.c_str(), "wb"))  // pbrt appends this render's log
+            fclose(f);
+        bool sent = _Send(_active, renderLine);
+        lock.unlock();
+        std::string r = sent ? _WaitReply({"accepted", "declined"}, 5.0) : "";
+        lock.lock();
+        if (r == "accepted" && _active.pid > 0) {
+            _failed = false;
+            _startTime = _Now();
+            _pid = _active.pid;
+            _finished = false;
+            return true;
+        }
+        // Declined (it exits) or no answer: a new process takes the scene.
+        _Kill(&_active);
+        _pid = 0;
+        _finished = true;
+    }
+
+    if (persistent) {
+        bool took = false;
+        if (warmSpare && _spare.pid > 0) {
+            int status = 0;
+            if (waitpid(_spare.pid, &status, WNOHANG) == 0) {
+                // The render's log starts with what the spare printed while
+                // starting (the GPU line the render stats read).
+                FILE *in = fopen(_spare.log.c_str(), "rb");
+                FILE *out = fopen(logFile.c_str(), "wb");
+                if (in && out) {
+                    char buf[8192];
+                    size_t n;
+                    while ((n = fread(buf, 1, sizeof(buf), in)) > 0)
+                        fwrite(buf, 1, n, out);
+                }
+                if (in)
+                    fclose(in);
+                if (out)
+                    fclose(out);
+                unlink(_spare.log.c_str());
+                _active = _spare;
+                _active.log = logFile;
+                _spare = Proc();
+                took = true;
+            } else {
+                _spare.pid = 0;  // it died (now reaped)
+                _Kill(&_spare);
+            }
+        }
+        if (!took)
+            _active = _SpawnServe(args, key, logFile);
+        _replyBuffer.clear();
+        {
+            std::lock_guard<std::mutex> rl(_replyMutex);
+            _replies.clear();
+        }
+        if (_active.pid > 0 && !_Send(_active, renderLine))
+            _Kill(&_active);
+    } else {
+        std::vector<std::string> coldArgs = args;
+        coldArgs.push_back(sceneFile);
+        _active.pid = _Spawn(coldArgs, -1, logFile);
+        _active.key = key;
+        _active.log = logFile;
+    }
+    if (_active.pid <= 0) {
+        _active = Proc();
         _failed = true;
         _finished = true;
         return false;
@@ -157,53 +320,87 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     _failed = false;
     _finished = false;
     _startTime = _Now();
-    _pid = pid;
+    _pid = _active.pid;
+    // L4 A: the next process starts initializing now.
+    if (persistent && warmSpare && _spare.pid <= 0)
+        _spare = _SpawnServe(args, key,
+                             logDir + "/pbrt_spare_" + std::to_string(++_spareCount) + ".log");
     return true;
 }
 
 void PbrtSession::Stop()
 {
-    std::lock_guard<std::mutex> lock(_procMutex);
-    pid_t pid = _pid.load();
-    if (pid > 0) {
-        kill(pid, SIGKILL);
-        int status = 0;
-        waitpid(pid, &status, 0);
-        _pid = 0;
+    std::unique_lock<std::mutex> lock(_procMutex);
+    if (_active.pid > 0 && !_finished.load()) {
+        if (_active.fd >= 0) {
+            // A persistent pbrt stops between tiles/passes and keeps its world.
+            bool sent = _Send(_active, "stop");
+            lock.unlock();
+            std::string r = sent ? _WaitReply({"done"}, 2.0) : "";
+            lock.lock();
+            if (r.empty())
+                _Kill(&_active);
+        } else
+            _Kill(&_active);
     }
     _finished = true;
+}
+
+void PbrtSession::_ReportFailure(int status)
+{
+    _failed = true;
+    fprintf(stderr, "hdPbrt: pbrt failed (status %d); see %s\n", status, _logFile.c_str());
+    // Echo the end of the log so the error shows up in the host console.
+    if (FILE *f = fopen(_logFile.c_str(), "rb")) {
+        fseek(f, 0, SEEK_END);
+        long size = ftell(f);
+        fseek(f, size > 2000 ? size - 2000 : 0, SEEK_SET);
+        char buf[2001];
+        size_t n = fread(buf, 1, 2000, f);
+        buf[n] = 0;
+        fprintf(stderr, "%s\n", buf);
+        fclose(f);
+    }
+}
+
+// A line from the active (serve) process: "done<TAB>ok" brings the image.
+void PbrtSession::_HandleReply(const std::string &line)
+{
+    if (line.compare(0, 5, "done\t") == 0 && !_finished.load()) {
+        if (line == "done\tok" && !_LoadPfm(_outputPfm))
+            _ReportFailure(0);
+        _finished = true;
+    }
+    std::lock_guard<std::mutex> lock(_replyMutex);
+    _replies.push_back(line);
+    _replyCondition.notify_all();
 }
 
 void PbrtSession::_Reap(bool block)
 {
     std::lock_guard<std::mutex> lock(_procMutex);
-    pid_t pid = _pid.load();
+    pid_t pid = _active.pid;
     if (pid <= 0)
         return;
     int status = 0;
     pid_t r = waitpid(pid, &status, block ? 0 : WNOHANG);
     if (r != pid)
         return;
+    _active.pid = 0;  // reaped
+    const bool serve = _active.fd >= 0;
+    _Kill(&_active);
     _pid = 0;
-    bool ok = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    {
+        std::lock_guard<std::mutex> rl(_replyMutex);
+        _replyCondition.notify_all();
+    }
+    if (_finished.load())
+        return;  // a persistent pbrt that declined, or was stopped
+    bool ok = !serve && WIFEXITED(status) && WEXITSTATUS(status) == 0;
     if (ok)
         ok = _LoadPfm(_outputPfm);
-    if (!ok) {
-        _failed = true;
-        fprintf(stderr, "hdPbrt: pbrt failed (status %d); see %s\n", status,
-                _logFile.c_str());
-        // Echo the end of the log so the error shows up in the host console.
-        if (FILE *f = fopen(_logFile.c_str(), "rb")) {
-            fseek(f, 0, SEEK_END);
-            long size = ftell(f);
-            fseek(f, size > 2000 ? size - 2000 : 0, SEEK_SET);
-            char buf[2001];
-            size_t n = fread(buf, 1, 2000, f);
-            buf[n] = 0;
-            fprintf(stderr, "%s\n", buf);
-            fclose(f);
-        }
-    }
+    if (!ok)
+        _ReportFailure(status);
     _finished = true;
 }
 
@@ -326,6 +523,12 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
     pid_t pid = (pid_t)atoi(title.c_str() + open + 1);
     if (pid != _pid.load() || _finished.load())
         return;
+    {
+        // A persistent pbrt keeps its pid: the film file names the render.
+        std::lock_guard<std::mutex> lock(_imageMutex);
+        if (title.compare(0, _displayTitle.size(), _displayTitle) != 0)
+            return;
+    }
     int c = channel == "R"   ? 0
             : channel == "G" ? 1
             : channel == "B" ? 2
@@ -379,13 +582,63 @@ void PbrtSession::_ServerLoop()
 {
     int conn = -1;
     std::vector<uint8_t> buf;
+    // Reads what the display connection has (all of it, up to EOF or EAGAIN,
+    // with drain).
+    auto readDisplay = [&](bool drain) {
+        while (conn >= 0) {
+            uint8_t tmp[1 << 16];
+            ssize_t got = recv(conn, tmp, sizeof(tmp), drain ? MSG_DONTWAIT : 0);
+            if (got < 0 && drain && (errno == EAGAIN || errno == EWOULDBLOCK))
+                return;
+            if (got <= 0) {
+                close(conn);
+                conn = -1;
+                buf.clear();
+                return;
+            }
+            buf.insert(buf.end(), tmp, tmp + got);
+            size_t off = 0;
+            while (buf.size() - off >= 4) {
+                int32_t len;
+                memcpy(&len, &buf[off], 4);
+                if (len < 5 || len > (1 << 28)) {  // garbage: drop connection
+                    close(conn);
+                    conn = -1;
+                    off = buf.size();
+                    break;
+                }
+                if (buf.size() - off < (size_t)len)
+                    break;
+                std::vector<uint8_t> msg(buf.begin() + off, buf.begin() + off + len);
+                _HandleMessage(msg);
+                off += len;
+            }
+            if (conn >= 0)
+                buf.erase(buf.begin(), buf.begin() + std::min(off, buf.size()));
+            if (!drain)
+                return;
+        }
+    };
     while (!_quit) {
-        pollfd fds[2];
-        int n = 0;
+        int ctrl;
+        {
+            std::lock_guard<std::mutex> lock(_procMutex);
+            ctrl = _active.fd;
+        }
+        pollfd fds[3];
+        int n = 0, connIndex = -1, ctrlIndex = -1;
         fds[n++] = {_listenFd, POLLIN, 0};
-        if (conn >= 0)
+        if (conn >= 0) {
+            connIndex = n;
             fds[n++] = {conn, POLLIN, 0};
-        int r = poll(fds, n, 100);
+        }
+        if (ctrl >= 0) {
+            ctrlIndex = n;
+            fds[n++] = {ctrl, POLLIN, 0};
+        }
+        // While pbrt renders, look for its end every 10 ms (its final image is
+        // read then; at 100 ms a restart waited up to 0.1 s for it).
+        int r = poll(fds, n, !_finished.load() ? 10 : 100);
         if (r > 0 && (fds[0].revents & POLLIN)) {
             int c = accept4(_listenFd, nullptr, nullptr, SOCK_CLOEXEC);
             if (c >= 0) {
@@ -395,32 +648,23 @@ void PbrtSession::_ServerLoop()
                 buf.clear();
             }
         }
-        if (r > 0 && n > 1 && (fds[1].revents & (POLLIN | POLLHUP | POLLERR))) {
-            uint8_t tmp[1 << 16];
-            ssize_t got = recv(conn, tmp, sizeof(tmp), 0);
-            if (got <= 0) {
-                close(conn);
-                conn = -1;
-                buf.clear();
-            } else {
-                buf.insert(buf.end(), tmp, tmp + got);
-                size_t off = 0;
-                while (buf.size() - off >= 4) {
-                    int32_t len;
-                    memcpy(&len, &buf[off], 4);
-                    if (len < 5 || len > (1 << 28)) {  // garbage: drop connection
-                        close(conn);
-                        conn = -1;
-                        off = buf.size();
-                        break;
-                    }
-                    if (buf.size() - off < (size_t)len)
-                        break;
-                    std::vector<uint8_t> msg(buf.begin() + off, buf.begin() + off + len);
-                    _HandleMessage(msg);
-                    off += len;
+        if (r > 0 && connIndex >= 0 && (fds[connIndex].revents & (POLLIN | POLLHUP | POLLERR)))
+            readDisplay(false);
+        if (r > 0 && ctrlIndex >= 0 && (fds[ctrlIndex].revents & POLLIN)) {
+            std::lock_guard<std::mutex> lock(_procMutex);
+            char tmp[4096];
+            ssize_t got = _active.fd == ctrl ? recv(ctrl, tmp, sizeof(tmp), MSG_DONTWAIT) : -1;
+            if (got > 0) {
+                _replyBuffer.append(tmp, got);
+                size_t nl;
+                while ((nl = _replyBuffer.find('\n')) != std::string::npos) {
+                    std::string line = _replyBuffer.substr(0, nl);
+                    _replyBuffer.erase(0, nl + 1);
+                    // pbrt closed the display before "done": take its last pixels.
+                    if (line.compare(0, 4, "done") == 0)
+                        readDisplay(true);
+                    _HandleReply(line);
                 }
-                buf.erase(buf.begin(), buf.begin() + std::min(off, buf.size()));
             }
         }
         if (_pid.load() > 0)

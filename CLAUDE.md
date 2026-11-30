@@ -13,7 +13,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `hdPbrt/`: this repo (delegate source, `blender/hydra_pbrt` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (54 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `hdpbrt` (63 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -342,6 +342,25 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `CUDATrackedMemoryResource::ManagedScope`, outside the arena. A scene larger than the GPU's
    memory stops with a message (out of scope, Jens). host: all GPU allocations pinned host memory
    (what a dGPU without XNACK reads; for measurements). Images identical in all modes.
+62. Warm spare and prompt exits (GPUPLAN L4 A): `--serve` initializes (GPU: HIPRT build kernels via
+   `HdPbrtHiprtWarmUp`) and waits for commands on stdin (a socket); the display connection opens
+   with the scene. Progress-bar and display threads wait on condition variables (they slept up
+   to 250 ms at the end of every render).
+63. Persistent session (GPUPLAN L4 B): `--serve --persistent`; commands `render<TAB>log<TAB>scene`
+   and `stop`, replies `accepted`, `declined`, `done<TAB>ok|stopped`. Keeps the built world
+   (`HdPbrtCPUWorld` in cpu/render.cpp; the `WavefrontPathIntegrator`) while a scene changes only
+   Film/Camera/Sampler/transform lines before WorldBegin (`WorldKey` in cmd/pbrt.cpp), parses
+   just that header with `hdpbrtWorldFromRender` (cameras.h: the world's render origin) and
+   rebinds (`HdPbrtRebind`: same pixel bounds and visible-surface needs). Anything else:
+   `declined` and exit. Cancel: `hdpbrtCancelRender` (options.h), checked per tile and per
+   wavefront pass. Per-render memory: `pstd::pmr::set_default_resource` (the default allocator
+   now follows it) to a capture resource, and `CUDATrackedMemoryResource::BeginCapture/
+   FreeCaptured` on the GPU; freed after each fast-path render.
+   Anything the kept world points to must outlive the render: the `BasicSceneBuilder` is kept
+   with the world (its transform cache holds shapes' and instances' transforms), and the
+   integrator never reads the camera/film/sampler of a previous fast-path render (freed). Test
+   persistent changes with an analytic sphere and an instancer, not meshes alone; an ASan CPU
+   build needs `ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0`.
 
 ## Done in the 2026-11-22 session
 

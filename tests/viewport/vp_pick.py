@@ -3,6 +3,9 @@
 # cubes, switches the viewer to $VPT_RENDERER, waits $VPT_WAIT seconds, then
 # clicks the sphere and the middle instance and logs the scene graph selection
 # after each click to $VPT_OUT.log. The flipbook goes to $VPT_OUT.
+# VPT_TUMBLE=n first orbits the viewport camera n steps of 6 degrees, 1.5 s
+# apart, and waits VPT_WAIT again (a persistent pbrt keeps its world for
+# camera moves, GPUPLAN L4 B): the picks then check the moved view.
 import hou, os
 from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtTest import QTest
@@ -75,7 +78,25 @@ def setup():
         sv.setHydraRenderer(RENDERER)
         log("current", sv.currentHydraRenderer())
         sv.curViewport().frameAll()
-        QtCore.QTimer.singleShot(WAIT * 1000, pick)
+        n = int(os.environ.get("VPT_TUMBLE", "0"))
+        QtCore.QTimer.singleShot(WAIT * 1000, (lambda: tumble(n)) if n else pick)
+    except Exception:
+        import traceback
+        log(traceback.format_exc())
+        hou.exit(1, suppress_save_prompt=True)
+
+
+def tumble(n):
+    try:
+        if n == 0:
+            log("tumble done")
+            QtCore.QTimer.singleShot(WAIT * 1000, pick)
+            return
+        cam = viewer().curViewport().defaultCamera()
+        r = cam.rotation() * hou.hmath.buildRotate(0, 6, 0).extractRotationMatrix3()
+        cam.setRotation(r)
+        log("tumble", n)
+        QtCore.QTimer.singleShot(1500, lambda: tumble(n - 1))
     except Exception:
         import traceback
         log(traceback.format_exc())

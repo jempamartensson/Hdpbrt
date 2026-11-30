@@ -880,6 +880,8 @@ private:
     // "GPU n: <name>" line, read from its log); warn once about a fallback.
     std::string _renderDevice = "cpu";
     mutable std::string _gpuName;
+    std::string _gpuNameKey;  // command line _gpuName was read for
+    std::atomic<int> _fileEpoch{0};  // COP images rewritten in place
     bool _warnedGpuFallback = false;
     int _renderCount = 0;
     GfVec2f _shutter{0.f, 0.f};
