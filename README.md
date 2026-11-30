@@ -194,7 +194,9 @@ If you see this on a build from before the fix, or a new case of it, set
 `PUNKRAY_PERSISTENT=0` before starting Houdini or Blender. Each render then starts a new pbrt as
 before: slower camera moves, but the crash can't happen. When you report it, say which device
 and integrator you used and whether the scene has spheres, instancers or displacement, and
-include the terminal output.
+include the terminal output. `tests/restart/camera_moves.py` checks this outside the viewport:
+it moves the camera 12 times in a kept pbrt on the CPU, CPU wavefront and GPU and compares each
+image with a fresh render.
 
 Displaced meshes are re-diced for the camera, so scenes with them still start a new render on
 every camera move. That's expected: they don't get the faster camera moves.
@@ -203,7 +205,9 @@ every camera move. That's expected: they don't get the faster camera moves.
 
 `tests/`: hython and Blender render scripts and a test scene. `tests/viewport/vp_test.py`
 drives a live Solaris viewport and flipbooks it (see the Tests section of the build notes for
-running it in a headless compositor).
+running it in a headless compositor). `tests/restart/camera_moves.py` checks the persistent
+pbrt's camera-only fast path (no Houdini needed); `tests/restart/restart_timing.py` times camera
+moves through Hydra.
 
 ## Third-party code
 

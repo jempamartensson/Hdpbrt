@@ -1,0 +1,65 @@
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray.
+# SPDX-License-Identifier: Apache-2.0
+#
+# Scene for camera_moves.py: the things the persistent camera-only fast path
+# must keep alive between renders. Analytic shapes (sphere, disk, cylinder)
+# and object instances point into the scene builder's transform cache; meshes
+# bake their transforms, so a mesh-only scene can't catch a freed cache. The
+# film writes the depth/id/alpha AOVs the delegate asks for.
+# camera_moves.py rewrites the filename and the LookAt line before WorldBegin.
+ColorSpace "srgb"
+Film "rgb" "string filename" "camera_moves.pfm" "integer xresolution" 160 "integer yresolution" 120
+    "bool punkraydepth" true "bool punkrayids" true "bool punkrayalpha" true
+    "bool punkraykeepcolorspace" true
+Sampler "zsobol" "integer pixelsamples" 16
+Integrator "volpath" "integer maxdepth" 8
+LookAt 0 3 9  0 0.6 0  0 1 0
+Camera "perspective" "float fov" 40
+WorldBegin
+
+LightSource "distant" "point3 from" [1 4 -2] "point3 to" [0 0 0] "blackbody L" [5500] "float scale" 2
+LightSource "infinite" "rgb L" [0.15 0.18 0.25]
+
+AttributeBegin
+  Material "diffuse" "rgb reflectance" [0.5 0.5 0.5]
+  Shape "trianglemesh" "point3 P" [-6 0 -6  6 0 -6  6 0 6  -6 0 6]
+      "integer indices" [0 1 2 0 2 3]
+AttributeEnd
+
+AttributeBegin
+  Translate -1.6 1 0
+  Material "conductor"
+  Shape "sphere" "float radius" 1
+AttributeEnd
+
+AttributeBegin
+  Translate 1.6 0.01 1
+  Rotate -90 1 0 0
+  Material "diffuse" "rgb reflectance" [0.7 0.2 0.1]
+  Shape "disk" "float radius" 0.8
+AttributeEnd
+
+AttributeBegin
+  Translate 1.6 0 -1
+  Rotate -90 1 0 0
+  Material "dielectric"
+  Shape "cylinder" "float radius" 0.5 "float zmin" 0 "float zmax" 1.5
+AttributeEnd
+
+ObjectBegin "pebble"
+  Material "diffuse" "rgb reflectance" [0.2 0.6 0.3]
+  Shape "sphere" "float radius" 0.25
+ObjectEnd
+
+AttributeBegin
+  Translate -0.6 0.25 2
+  ObjectInstance "pebble"
+AttributeEnd
+AttributeBegin
+  Translate 0 0.25 2.4
+  ObjectInstance "pebble"
+AttributeEnd
+AttributeBegin
+  Translate 0.6 0.25 2
+  ObjectInstance "pebble"
+AttributeEnd

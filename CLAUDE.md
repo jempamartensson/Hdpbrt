@@ -364,6 +364,11 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    integrator never reads the camera/film/sampler of a previous fast-path render (freed). Test
    persistent changes with an analytic sphere and an instancer, not meshes alone; an ASan CPU
    build needs `ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=0`.
+   `tests/restart/camera_moves.py` (sphere, disk, cylinder, instances, AOVs) runs 12 moves,
+   a stop and a declined world change per mode (cpu, cpu-wf, gpu) against cold renders; run
+   it after any change to `--serve`, the wavefront integrator or scene building. Freeing the
+   builder after the first render makes all three modes segfault on move 1 (checked
+   2026-11-30).
 
 ## Done in the 2026-11-22 session
 
