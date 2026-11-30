@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Regenerate tools/filmsim/cie_data.py from pbrt-v4's util/spectrum.cpp (CIE 1931
 colour matching functions at 1 nm, 360-830, and the CIE daylight basis S0/S1/S2).
 

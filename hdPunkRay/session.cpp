@@ -1,4 +1,6 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+
 #include "session.h"
 #include <limits>
 
@@ -19,7 +21,7 @@
 
 extern char **environ;
 
-namespace hdpbrt {
+namespace punkray {
 
 static double _Now()
 {
@@ -674,4 +676,4 @@ void PbrtSession::_ServerLoop()
         close(conn);
 }
 
-} // namespace hdpbrt
+} // namespace punkray

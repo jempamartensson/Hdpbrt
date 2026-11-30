@@ -1,3 +1,4 @@
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 # SPDX-License-Identifier: Apache-2.0
 """Punk Ray, a spectral renderer based on pbrt-v4, for Blender: through
 Blender's Hydra render engine support and the HdPunkRay render delegate (built

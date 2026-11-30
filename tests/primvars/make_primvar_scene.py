@@ -1,5 +1,5 @@
 # hython tests/primvars/make_primvar_scene.py <outdir>
-# Varying primvars in surface shading (pbrt "hdpbrtprimvar" textures), for
+# Varying primvars in surface shading (pbrt "punkrayprimvar" textures), for
 # comparison with Karma (run_primvars.sh). Top row, left to right:
 # - unbound_grid: a grid with no material and a vertex displayColor ramp;
 # - mtlx_cd: a subdivided sphere, standard_surface base_color from

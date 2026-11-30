@@ -1,6 +1,8 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
 // Procedural displacement (pbrt patch 41): compiles the MaterialX graph that
-// drives a displacement node into pbrt's hdpbrtgraph register program
-// (src/pbrt/util/hdpbrtgraph.h in the pbrt fork). Nodes are implemented
+// drives a displacement node into pbrt's punkraygraph register program
+// (src/pbrt/util/punkraygraph.h in the pbrt fork). Nodes are implemented
 // directly (math, geometry, noise, image) or expanded through their stdlib
 // nodegraph; unauthored inputs take the nodedef defaults (values or default
 // geomprops), all from mtlxStdlib.inc (tools/make_mtlx_defaults.py).

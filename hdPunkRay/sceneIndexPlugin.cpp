@@ -1,4 +1,9 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+// The implicit-surface scene index is adapted from OpenUSD's hdEmbree (Copyright
+// 2022 Pixar), modified for Punk Ray. That part is under the Tomorrow Open Source
+// Technology License 1.0 (third_party/openusd/LICENSE.txt, https://openusd.org/license).
+//
 // Converts the implicit cube and plane to (bilinear) meshes for hdPunkRay.
 // Spheres, cylinders, cones and capsules stay implicit: HdPunkRayImplicit writes
 // them as exact pbrt shapes (USD's meshes for them are coarse Catmull-Clark

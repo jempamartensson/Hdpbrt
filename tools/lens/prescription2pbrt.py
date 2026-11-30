@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Convert a lens prescription to pbrt lens files (GPUPLAN L6.1).
 
     python3 tools/lens/prescription2pbrt.py lens.csv|lens.zmx -o out.dat
@@ -16,7 +18,7 @@ Input, surfaces from the scene side to the film:
 
 Output: out.dat, the classic 4-column file (radius thickness nd aperture, mm),
 which upstream pbrt reads; and, when dispersion or aspheric data exist,
-out.ext.dat in the extended format ("# hdpbrt-lens 2": vd=, sellmeier=, k=,
+out.ext.dat in the extended format ("# punkray-lens 2": vd=, sellmeier=, k=,
 a=). Glasses are looked up in tools/lens/glass.json (Sellmeier when known,
 else nd/vd); unknown names fall back to the table's nd/vd with a warning.
 
@@ -361,7 +363,7 @@ def image_circle(surfaces, film_z):
 def write(surfaces, path, extended):
     lines = []
     if extended:
-        lines.append('# hdpbrt-lens 2')
+        lines.append('# punkray-lens 2')
     lines.append('# written by hdPunkRay tools/lens/prescription2pbrt.py')
     lines.append('#  radius  thickness  nd  aperture' + ('  [vd= sellmeier= k= a=]' if extended else ''))
     for s in surfaces:

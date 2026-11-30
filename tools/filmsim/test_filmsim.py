@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Checks for tools/filmsim (GPUPLAN L7 tests) on the synthetic stocks.
 
     python3 tools/filmsim/test_filmsim.py

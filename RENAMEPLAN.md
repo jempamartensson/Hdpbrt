@@ -363,3 +363,24 @@ references. Only do it when Jens asks; it's pure cosmetics.
   picks after a tumble 7/7 CPU and GPU (punkray-hip), COP live edit, Render Settings tab;
   husk `-R HdPunkRayRendererPlugin` renders; Blender add-on renders with
   PUNKRAY_BLENDER_PLUGIN_DIR.
+- 2026-11-30, R4 (fork `b37b522`): 77 scene-format names hdpbrt<x> -> punkray<x>, HdPbrt* ->
+  PunkRay*, util/punkraygraph, util/punkrayprimvar; parser alias table (old name as directive
+  argument, parameter name or string value -> new, one warning per name and file); lens marker
+  `# punkray-lens 2` (old accepted); fork env PUNKRAY_* via util/punkrayenv.h (HDPBRT_* warns
+  once). Kept: splat magic `HDPBRTGS` (binary format id). Delegate writes only the new names
+  (namespace punkray, punkray_obj_/vol_/displayColor). Checks: old-name bdpt scene renders
+  bit-identical with warnings, new-name scene identical without; materials 34/8/0 (41/42
+  bit-identical, the 42nd re-rendered bit-identical: a one-off), linking 2/2/1, usdlux 326/328,
+  section 4 80/80 (volpath 780/780 identical, GPU only the 2 noisy splat images).
+- 2026-11-30, R5 (fork `4e42c8b`; delegate): notices under pbrt's header in the 95
+  modified files (features from the commits touching each), Punk Ray headers on the 10 new
+  files (punkraygraph.cpp: Apache-2.0 AND BSD-3-Clause for the Sony/OSL noise), copyright
+  lines on delegate C++/Python sources, hdEmbree-derived files credit Pixar + TOST 1.0.
+  NOTICE; third_party/openusd/LICENSE.txt, third_party/pbrt-v4/{LICENSE.txt,THIRD_PARTY.md};
+  install copies LICENSE, NOTICE and third_party licence texts. rawtoaces is now plain
+  Apache-2.0 (ASWF): no Academy-specific no-endorsement clause exists to copy; NOTICE keeps
+  pbrt's "© 2017 AMPAS" credit.
+- 2026-11-30, R6: README (title, rename note for users, patch count, licence section),
+  CLAUDE.md ("Punk Ray (formerly hdPbrt)"), GPUPLAN, HWPLAN, BUILD_NOTES names. Repo rename on
+  GitHub and `git remote set-url` wait for Jens. Delegate R4-R6 are one commit (they touch
+  the same files).

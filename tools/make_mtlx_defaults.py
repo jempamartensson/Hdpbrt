@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Generate hdPunkRay/mtlxStdlib.inc from MaterialX's stdlib (stdlib_defs.mtlx,
 stdlib_ng.mtlx) for the procedural displacement graph compiler
 (hdPunkRay/mtlxGraph.cpp): every nodedef's ports (node category, type, default

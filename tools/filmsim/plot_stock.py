@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Plot a film stock (data/film schema) for checking it by eye (GPUPLAN L7.1).
 
     python3 tools/filmsim/plot_stock.py data/film/<stock>.json out.png [--datasheet page.png]

@@ -1,0 +1,64 @@
+Punk Ray
+Copyright 2026 Jens Mårtensson.
+Licensed under the Apache License, Version 2.0 (LICENSE).
+
+Punk Ray is a spectral renderer: a modified pbrt-v4 (the `punkray` executables) and
+the HdPunkRay Hydra render delegate, with Houdini and Blender front ends.
+
+Punk Ray is not affiliated with or endorsed by the pbrt authors, Pixar, the Academy
+of Motion Picture Arts and Sciences, the Academy Software Foundation, AMD, Intel,
+Sony Pictures Imageworks or Wētā FX.
+
+------------------------------------------------------------------------------
+pbrt-v4
+------------------------------------------------------------------------------
+Based on pbrt-v4, Copyright (c) 1998-2020 Matt Pharr, Wenzel Jakob and Greg
+Humphreys, licensed under the Apache License, Version 2.0
+(third_party/pbrt-v4/LICENSE.txt). The modifications are the commits in patches/
+(applied to pbrt-v4 commit 20e41fd); every modified file says so in its header.
+
+pbrt-v4's third-party libraries and data are listed in
+third_party/pbrt-v4/THIRD_PARTY.md: double-conversion, filesystem, googletest,
+lodepng, OpenEXR, Ptex, rply, skymodel, stb, tinyobjloader and zlib, each under its
+own licence (in pbrt-v4's src/ext). Its spectral data include:
+- Camera sensor measurement data from https://github.com/ampas/rawtoaces,
+  Copyright © 2017 Academy of Motion Picture Arts and Sciences (rawtoaces is now
+  an Academy Software Foundation project under the Apache License 2.0).
+- PhysLight code and camera measurements contributed by Anders Langlands and
+  Luca Fascione, Copyright (c) 2020 Weta Digital, Ltd. (now Wētā FX)
+  (src/pbrt/util/spectrum.cpp).
+- Glass refractive index tables from https://refractiveindex.info (CC0).
+
+------------------------------------------------------------------------------
+Code from other projects in Punk Ray's own sources
+------------------------------------------------------------------------------
+- OpenUSD (Pixar): hdPunkRay/renderBuffer.{cpp,h}, hdPunkRay/instancer.cpp and the
+  implicit-surface part of hdPunkRay/sceneIndexPlugin.cpp are adapted from
+  OpenUSD's hdEmbree; third_party/usd-blender-generated/pxr/pxr.h is generated
+  from OpenUSD. Copyright 2016-2022 Pixar, under the Tomorrow Open Source
+  Technology License 1.0 (third_party/openusd/LICENSE.txt).
+- Cycles IES parser (third_party/cycles_ies): Copyright 2011-2022 Blender
+  Foundation, Apache License 2.0, as vendored in OpenUSD 26.08.
+- MaterialX noise (pbrt-v4 src/pbrt/util/punkraygraph.cpp): a transcription of
+  MaterialX's mx_noise.glsl, derived from Open Shading Language, Copyright (c)
+  2009-2010 Sony Pictures Imageworks Inc., et al., BSD 3-Clause (full text in
+  that file).
+- hdPunkRay/mtlxStdlib.inc is generated from the MaterialX standard library
+  (Copyright Contributors to the MaterialX Project, Apache License 2.0).
+
+------------------------------------------------------------------------------
+Data
+------------------------------------------------------------------------------
+- tools/lens/glass.json: SCHOTT, OHARA and HOYA glass data from the
+  refractiveindex.info database (CC0 1.0; courtesy of refractiveindex.info, data
+  from the manufacturers' catalogues).
+- data/film: only Punk Ray's own synthetic stocks are included. Film profiles
+  imported with tools/filmsim/import_spektrafilm.py stay local and are not
+  distributed.
+
+------------------------------------------------------------------------------
+Optional runtime components
+------------------------------------------------------------------------------
+When built with them, the executables link HIPRT (MIT, Copyright Advanced Micro
+Devices, Inc.) and Open Image Denoise (Apache License 2.0, Copyright Intel
+Corporation). Include their licence texts when distributing such binaries.

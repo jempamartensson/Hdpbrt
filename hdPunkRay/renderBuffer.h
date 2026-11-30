@@ -1,3 +1,8 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
+// Adapted from OpenUSD's hdEmbree (Copyright 2018 Pixar),
+// modified for Punk Ray. That part is under the Tomorrow Open Source Technology
+// License 1.0 (third_party/openusd/LICENSE.txt, https://openusd.org/license).
 // Simple CPU render buffer (adapted from USD's hdEmbree, Apache-2.0).
 #ifndef HDPUNKRAY_RENDER_BUFFER_H
 #define HDPUNKRAY_RENDER_BUFFER_H

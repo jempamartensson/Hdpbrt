@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Film simulation in post (GPUPLAN L7.3).
 
     python3 tools/filmsim/filmsim.py in.pfm|in.exr out.pfm|out.exr --stock data/film/<neg>.json
@@ -6,7 +8,7 @@
         [--frame N] [--no-grain] [--no-halation] [--no-mtf]
         [--film-width-mm 24.89] [--png preview.png] [--lut out.cube]
 
-Input: the layer exposures pbrt writes with "string sensor" "hdpbrtfilm" (R, G, B =
+Input: the layer exposures pbrt writes with "string sensor" "punkrayfilm" (R, G, B =
 red-, green-, blue-sensitive layers; 0.18 = 18% grey at the right exposure), or,
 with --spectral, a pbrt "spectral" film EXR whose bands are integrated against
 the stock's sensitivities here (needs the OpenEXR module, e.g. under hython).
@@ -134,7 +136,7 @@ class Stock:
 
     def layer_response(self, spectrum):
         """Relative layer exposures of a spectrum (N, nwl), normalized as pbrt's
-        hdpbrtfilm sensor: the reference illuminant at 1 nit reads 1."""
+        punkrayfilm sensor: the reference illuminant at 1 nit reads 1."""
         ref = illuminant(self.ill, self.wl)
         y = cie_cmf(self.wl)[:, 1]
         norm = (ref / (ref @ y)) @ self.sens  # (3,)

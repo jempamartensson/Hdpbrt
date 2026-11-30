@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // Points -> pbrt spheres (diameter = width; fallback width 1, as in Storm).
 #include "hdPunkRay.h"

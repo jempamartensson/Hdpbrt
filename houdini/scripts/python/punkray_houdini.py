@@ -1,3 +1,5 @@
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """hdPunkRay material properties on Houdini shader nodes.
 
 Houdini has no renderer property file for materials, so the pbrt properties

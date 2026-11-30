@@ -1,4 +1,4 @@
-# hdpbrt-lens 2
+# punkray-lens 2
 # written by hdPunkRay tools/lens/prescription2pbrt.py
 #  radius  thickness  nd  aperture  [vd= sellmeier= k= a=]
 0	8	0	10

@@ -1,11 +1,11 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
 // hdPunkRay: a Hydra render delegate for pbrt-v4.
 //
 // The delegate keeps a light-weight copy of the Hydra scene (meshes are written
 // to binary PLY files as they sync), writes a pbrt-v4 scene description when a
 // render starts, and runs the pbrt executable in a child process. pbrt streams
 // its progressive image back over its display-server socket protocol.
-//
-// SPDX-License-Identifier: Apache-2.0
 #ifndef HDPUNKRAY_H
 #define HDPUNKRAY_H
 
@@ -186,7 +186,7 @@ struct HdPunkRayWriteContext {
     float dicePixel = 0.f;
     bool diceOrtho = false;
     GfVec3d cameraPos{0, 0, 0};
-    std::string diceView;  // " \"float hdpbrtdiceview\" [...] \"float hdpbrtdicewindow\" [...]"
+    std::string diceView;  // " \"float punkraydiceview\" [...] \"float punkraydicewindow\" [...]"
     int objectCounter = 0;
     int volumeCounter = 0;
     size_t numMeshes = 0, numInstances = 0;
@@ -202,7 +202,7 @@ public:
 
 // ---------------------------------------------------------------------------
 // Material: UsdPreviewSurface / MaterialX standard_surface / OpenPBR mapped
-// to pbrt's diffuse, hdpbrtlayered, conductor and dielectric materials.
+// to pbrt's diffuse, punkraylayered, conductor and dielectric materials.
 struct HdPunkRayMaterialDesc {
     std::string type = "diffuse";
     GfVec3f baseColor{0.18f, 0.18f, 0.18f};
@@ -214,7 +214,7 @@ struct HdPunkRayMaterialDesc {
     std::string textures;            // Texture directives this material needs
     GfVec3f emission{0, 0, 0};
     // Varying emission (image or primvar; color x weight): a spectrum texture
-    // for the area light ("hdpbrtltexture", pbrt patch 46), or empty.
+    // for the area light ("punkrayltexture", pbrt patch 46), or empty.
     std::string emissionTexture;
     float opacity = 1.f;
     std::string opacityTexture;
@@ -244,7 +244,7 @@ struct HdPunkRayMaterialDesc {
     std::vector<std::string> displacementGraphImages;
     // Primvars the graph reads (geompropvalue / geomcolor): name, width.
     std::vector<std::pair<std::string, int>> displacementGraphPrimvars;
-    // Primvars the surface textures read ("hdpbrtprimvar" textures): name,
+    // Primvars the surface textures read ("punkrayprimvar" textures): name,
     // width. Meshes write them per vertex; other shapes get the defaults.
     std::vector<std::pair<std::string, int>> surfacePrimvars;
 };
@@ -272,7 +272,7 @@ private:
 // True while HdPunkRayMaterial fetches its preview network (material.cpp).
 // Procedural displacement (pbrt patch 41): compiles the MaterialX graph
 // driving `disp` (ND_displacement_float / _vector3: displacement x scale) into
-// a pbrt "hdpbrtgraph" program; false (with the reason) for unsupported graphs.
+// a pbrt "punkraygraph" program; false (with the reason) for unsupported graphs.
 bool HdPunkRay_CompileDisplacementGraph(const HdMaterialNetwork2 &net, const HdMaterialNode2 &disp,
                                      HdPunkRayRenderDelegate *delegate, std::string *program,
                                      std::vector<std::string> *images,
@@ -293,7 +293,7 @@ std::string HdPunkRay_MaterialLine(const HdPunkRayMaterialDesc &m,
                                 const GfVec3f *displayColor, float irReflectance = -1.f,
                                 const std::string &displayColorTexture = std::string(),
                                 const std::string &reflectanceSpectrum = std::string());
-// The shared "hdpbrtprimvar" texture of displayColor (HdPunkRay_MaterialLine).
+// The shared "punkrayprimvar" texture of displayColor (HdPunkRay_MaterialLine).
 extern const char *const HdPunkRay_DisplayColorTexture;
 HdPunkRayMaterialDesc HdPunkRay_DefaultMaterial();
 
@@ -408,8 +408,8 @@ protected:
     // A file of `width` floats per pbrt vertex of primvar `name` for
     // displacement graphs ("" when the prim lacks it). Called with _mutex held.
     virtual std::string _PrimvarFile(std::string const &name, int width) const { return {}; }
-    // Primvars for "hdpbrtprimvar" textures on shapes other than meshes
-    // (pbrt "hdpbrtshapeprimvars"): one parameter string per pbrt Shape line
+    // Primvars for "punkrayprimvar" textures on shapes other than meshes
+    // (pbrt "punkrayshapeprimvars"): one parameter string per pbrt Shape line
     // that _Shapes writes, or a single one for all; `found` gets the names
     // the prim has. Called with _mutex held, when the scene is written.
     using PrimvarList = std::vector<std::pair<std::string, int>>;
@@ -577,7 +577,7 @@ private:
 };
 
 // ---------------------------------------------------------------------------
-// UsdVol 3D Gaussian splats (Hydra particleField) as pbrt "hdpbrtgaussians"
+// UsdVol 3D Gaussian splats (Hydra particleField) as pbrt "punkraygaussians"
 // (splats.cpp, GPUPLAN L5).
 class HdPunkRayParticleField final : public HdRprim, public HdPunkRayGeom {
 public:
@@ -810,7 +810,7 @@ public:
     // bbox: the density's active voxels in the file's world space.
     // Light linking: each light-/shadow-link collection a light uses gets a
     // bit (0..63; -1 for none or when out of bits). LinkParam gives the
-    // " \"integer hdpbrtlinks\" [...]" shape parameter for a prim's
+    // " \"integer punkraylinks\" [...]" shape parameter for a prim's
     // categories, or "" when no light uses linking.
     int LinkBit(TfToken const &collection);
     std::string LinkParam(VtArray<TfToken> const &categories);
@@ -835,7 +835,7 @@ public:
                      TfTokenVector const &renderTags, HdPunkRayLens const &lens,
                      const GfMatrix4d *viewClose = nullptr, float exposureScale = 1.f);
     void StopRender() { _session.Stop(); }
-    hdpbrt::PbrtSession &GetSession() { return _session; }
+    punkray::PbrtSession &GetSession() { return _session; }
     int GetSpp() const;
 
     template <typename T>
@@ -875,7 +875,7 @@ private:
     std::chrono::steady_clock::time_point _lastHoudiniPoll;
     std::mutex _linkMutex;
     std::map<TfToken, int> _linkBits;
-    hdpbrt::PbrtSession _session;
+    punkray::PbrtSession _session;
     // GPUPLAN H4: what the last render ran on ("cpu", or "gpu" and pbrt's
     // "GPU n: <name>" line, read from its log); warn once about a fallback.
     std::string _renderDevice = "cpu";

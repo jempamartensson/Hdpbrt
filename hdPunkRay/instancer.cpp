@@ -1,4 +1,8 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+// Adapted from OpenUSD's hdEmbree (Copyright 2016 Pixar),
+// modified for Punk Ray. That part is under the Tomorrow Open Source Technology
+// License 1.0 (third_party/openusd/LICENSE.txt, https://openusd.org/license).
 // Instance transforms, following USD's hdEmbree instancer.
 #include "hdPunkRay.h"
 

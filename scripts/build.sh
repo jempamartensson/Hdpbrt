@@ -42,7 +42,7 @@ fi
 # 1. pbrt-v4 at a known commit + patches (parent-PID watchdog, depth, id and alpha channels, deformation and N-key motion blur)
 if [ ! -d "$WORK/pbrt-v4/.git" ]; then
   git clone --recursive https://github.com/mmp/pbrt-v4.git "$WORK/pbrt-v4"
-  git -C "$WORK/pbrt-v4" checkout -B hdpbrt $PBRT_COMMIT
+  git -C "$WORK/pbrt-v4" checkout -B punkray $PBRT_COMMIT
   git -C "$WORK/pbrt-v4" submodule update --init --recursive
   git -C "$WORK/pbrt-v4" am "$ROOT"/patches/*.patch
 fi

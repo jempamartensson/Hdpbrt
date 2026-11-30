@@ -1,7 +1,21 @@
-# hdPbrt
+# Punk Ray
 
-A Hydra render delegate for [pbrt-v4](https://github.com/mmp/pbrt-v4), for Houdini 22 Solaris
-and Blender 5.3. CPU only.
+A spectral renderer based on [pbrt-v4](https://github.com/mmp/pbrt-v4), with a Hydra delegate
+(HdPunkRay) for Houdini 22 Solaris and Blender 5.3. Renders on the CPU, and on AMD GPUs through
+HIP.
+
+**Renamed from hdPbrt** (2026-11-30). What changed for users:
+- Plugin id `HdPunkRayRendererPlugin`, shown as "Punk Ray" in renderer menus and Render
+  Settings (husk: `-R HdPunkRayRendererPlugin`).
+- Executables `punkray`, `punkray-hip`, `punkray-imgtool`, `punkray_vdb2nvdb`. The old names
+  are still found, with a warning.
+- Environment variables `PUNKRAY_*`. The old `HDPBRT_*` names are still read for now, with a
+  warning.
+- Scene-format extensions `punkray*` in `.pbrt` files. Files exported with the old `hdpbrt*`
+  names still render, with a warning.
+- The Blender add-on is `hydra_punkray`: remove `hydra_pbrt`, install and enable the new one.
+  Its scene settings start from the defaults again.
+- Houdini scenes keep their spare parameters (internal names unchanged).
 
 ![pbrt in the Houdini Solaris viewport](docs/images/houdini_viewport_pbrt_depth.png)
 
@@ -17,15 +31,15 @@ errors, so it runs as a separate process instead:
 3. pbrt streams its progressive image, plus first-hit depth, over its tev display-server
    protocol. The final image is read from the PFM pbrt writes when it exits.
 
-pbrt needs the eleven patches in `patches/` (against pbrt-v4 `20e41fd`): pbrt exits when its
-parent process dies, its RGB film can record and stream depth, per-pixel prim/instance
-ids (selection) and coverage (alpha) for the viewport, triangle meshes can deform over
-the shutter (deformation motion blur), and instances and meshes take N motion keys (curved
-motion blur), and animated transforms with a reflection interpolate correctly (moving
-cameras), area and point lights take USD light shaping (cone, focus, IES), and the volpath
-integrator does light linking and shadow linking, and lights behave like USD's reference
-renderer (distant lights with an angular size, emitters hidden from the camera and casting
-no shadows, textured rect lights).
+Punk Ray's pbrt is pbrt-v4 `20e41fd` plus the 66 commits in `patches/` (branch `punkray` in
+`src/pbrt-v4`). Among them: pbrt exits when its parent process dies, its RGB film can record
+and stream depth, per-pixel prim/instance ids (selection) and coverage (alpha) for the
+viewport, triangle meshes can deform over the shutter (deformation motion blur), and instances
+and meshes take N motion keys (curved motion blur), and animated transforms with a reflection
+interpolate correctly (moving cameras), area and point lights take USD light shaping (cone,
+focus, IES), and the volpath integrator does light linking and shadow linking, and lights
+behave like USD's reference renderer (distant lights with an angular size, emitters hidden
+from the camera and casting no shadows, textured rect lights).
 
 Lights are checked against Typhoon, USD's reference renderer: 326 of the 328 frames of its
 UsdLux regression suite match within 5%, and the other two (a tight 10-degree cone) agree
@@ -36,10 +50,10 @@ within 2.5% at high sample counts; the published references are 16 spp (`tests/t
 ```bash
 scripts/build.sh                 # pbrt + Houdini flavor, into ./install/houdini
 BLENDER=1 USD_SOURCE=... TBB_INCLUDE=... scripts/build.sh   # also the Blender flavor
-GPU=1 scripts/build.sh           # also pbrt-hip (AMD GPUs, ROCm + HIPRT 3.2)
+GPU=1 scripts/build.sh           # also punkray-hip (AMD GPUs, ROCm + HIPRT 3.2)
 ```
 
-GPU rendering (`pbrt:device` gpu) needs `pbrt-hip`, built against ROCm (HIP 7) and HIPRT 3.2
+GPU rendering (`pbrt:device` gpu) needs `punkray-hip`, built against ROCm (HIP 7) and HIPRT 3.2
 for the cards in `GPU_TARGETS` (default `gfx1151`, the Radeon 8060S). It renders with pbrt's
 wavefront integrator on the GPU and matches the CPU wavefront integrator on the test scenes;
 progress and design are in [GPUPLAN.md](GPUPLAN.md).
@@ -54,11 +68,11 @@ against Blender's `libusd_ms.so` with OpenUSD v26.08 source headers and the gene
 - **Houdini:** put a `dso/usd_plugins/plugInfo.json` that includes the install dir on
   `HOUDINI_PATH` (Houdini ignores `PXR_PLUGINPATH_NAME` set from a package), then pick
   **pbrt** in the LOP viewport's renderer menu. Put the install dir itself on `HOUDINI_PATH`
-  too: its `soho/parameters/HdPbrtRendererPlugin_*.ds` add a **pbrt** tab to the Render
+  too: its `soho/parameters/HdPunkRayRendererPlugin_*.ds` add a **pbrt** tab to the Render
   Settings LOP (`pbrt:*` attributes on the RenderSettings prim, used by the viewport and husk)
   and pbrt settings to the viewport's display options; `UsdRenderers.json` names it in the
   renderer menu.
-- **Blender 5.3:** install `blender/hydra_pbrt` as an add-on (its `plugin` folder points at
+- **Blender 5.3:** install `blender/hydra_punkray` as an add-on (its `plugin` folder points at
   the Blender build) and choose **Hydra pbrt** as the render engine.
 
 Render settings: `pbrt:pixelSamples`, `pbrt:maxDepth`, `pbrt:integrator`, `pbrt:sampler`,
@@ -72,19 +86,19 @@ Render settings: `pbrt:pixelSamples`, `pbrt:maxDepth`, `pbrt:integrator`, `pbrt:
 length in pixels, default 2), `pbrt:dicingMaxTriangles` (per displaced mesh, default 20M),
 `pbrt:materialPreview` (render materials' UsdPreviewSurface instead of their MaterialX or Karma
 Material Builder graph, to compare; default off), `pbrt:exportPath`,
-`pbrt:device` (`cpu` or `gpu`: `pbrt-hip` next to `pbrt`, wavefront integrator, so
-`pbrt:integrator` doesn't apply; falls back to the CPU with one warning without `pbrt-hip` or
+`pbrt:device` (`cpu` or `gpu`: `punkray-hip` next to `pbrt`, wavefront integrator, so
+`pbrt:integrator` doesn't apply; falls back to the CPU with one warning without `punkray-hip` or
 an AMD GPU), `pbrt:gpuDevice` (-1: automatic, prefers a discrete GPU),
 `pbrt:denoise` (OpenImageDenoise on the finished image, with albedo and normal from the first
 hit; default off; the viewport shows the noisy image while it refines; refraction through
 glass gets blurred, since the guides come from the glass surface),
 `pbrt:splatIntensity` (multiplies Gaussian splat radiance, default 1).
 
-Environment: `HDPBRT_PBRT_EXECUTABLE`, `HDPBRT_TMPDIR`, `HDPBRT_KEEP_TMP=1`,
-`HDPBRT_DEVICE=cpu|gpu` (overrides `pbrt:device`), `HDPBRT_OIDN_DEVICE=cpu|hip|default`
-(where the denoiser runs; default: OIDN's choice, a supported GPU first), `HDPBRT_HIPRT_CACHE` (HIPRT's compiled
-kernels, default `~/.cache/hdpbrt/hiprt`), `HDPBRT_HIPRT=0` (GPU traversal without HIPRT),
-`HDPBRT_DEBUG=1` (prints AOV bindings and mesh primvars), `HDPBRT_REVERSED_DEPTH=0/1`
+Environment: `PUNKRAY_EXECUTABLE`, `PUNKRAY_TMPDIR`, `PUNKRAY_KEEP_TMP=1`,
+`PUNKRAY_DEVICE=cpu|gpu` (overrides `pbrt:device`), `PUNKRAY_OIDN_DEVICE=cpu|hip|default`
+(where the denoiser runs; default: OIDN's choice, a supported GPU first), `PUNKRAY_HIPRT_CACHE` (HIPRT's compiled
+kernels, default `~/.cache/punkray/hiprt`), `PUNKRAY_HIPRT=0` (GPU traversal without HIPRT),
+`PUNKRAY_DEBUG=1` (prints AOV bindings and mesh primvars), `PUNKRAY_REVERSED_DEPTH=0/1`
 (Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build).
 
 ## Supported
@@ -116,7 +130,7 @@ the red edge can be set with a float shader input `pbrt:irReflectance` (or per o
 constant primvar `pbrt_irReflectance`, e.g. a detail attribute in SOPs): foliage at about 0.6
 glows as on infrared film. In Houdini, MaterialX standard/OpenPBR surface and USD Preview
 Surface nodes get a "pbrt" folder with an Infrared Reflectance checkbox (new nodes; for existing
-ones run `hdpbrt_houdini.add_material_parms(hou.selectedNodes())` in the Python shell), and the
+ones run `punkray_houdini.add_material_parms(hou.selectedNodes())` in the Python shell), and the
 Render Geometry Settings LOP has it per object. See `docs/images/infrared.png`.
 Real lenses: a camera attribute `pbrt:lensFile` (a pbrt lens file) renders through that lens
 with pbrt's realistic camera: the camera's fStop (pbrt finds the stop size for it) and
@@ -132,7 +146,7 @@ converts a patent/book table or a Zemax `.zmx` file, with a glass catalogue
 Film: `pbrt:sensor` film with `pbrt:filmStock` (a stock in `data/film`) and `pbrt:filmExposure`
 (stops) renders each emulsion layer's exposure from the scene spectrum (0.18 = mid grey).
 `tools/filmsim/filmsim.py` develops that (halation, MTF, characteristic curves, grain, dyes,
-printing, projection) into ACEScg; `tools/filmsim/make_ocio.py` writes `hdpbrt-film.ocio` whose
+printing, projection) into ACEScg; `tools/filmsim/make_ocio.py` writes `punkray-film.ocio` whose
 views show the look live in the viewport (no grain/halation/MTF there). Only synthetic stocks
 ship for now (`data/film/README.md`).
 Real cameras: `pbrt:sensor` can also be one of pbrt's published camera curves (`canon_eos_5d_mkii`,
@@ -145,7 +159,7 @@ or a constant primvar of that name (`pbrt_reflectanceSpectrum` from SOPs/Blender
 replaces the base colour with that spectrum.
 True displacement: a material's displacement (MaterialX `displacement` node or UsdPreviewSurface
 `displacement`, driven by an image with constant scale/offset) displaces meshes with uvs, diced
-in screen space (`docs/images/displacement.png`: hdPbrt left, Karma right). Vector displacement
+in screen space (`docs/images/displacement.png`: Punk Ray left, Karma right). Vector displacement
 (MaterialX `displacement` node of type vector3, an image in tangent space (dPdu, dPdv, N), as
 Karma) works the same way (`docs/images/vector_displacement.png`), and so do procedural
 MaterialX graphs: noise, fractal, cell and worley noise, math, position/normal/uv, images and
@@ -172,6 +186,9 @@ Foundation), as vendored in OpenUSD.
 
 ## License
 
-Apache-2.0 (see `LICENSE`). Parts of the render buffer, instancer and implicit-surface plugin
-are adapted from USD's hdEmbree (Apache-2.0, Pixar). `third_party/usd-blender-generated/pxr/pxr.h`
-is generated from OpenUSD and is under its license.
+Apache-2.0 (see `LICENSE`); attributions in `NOTICE`. Based on pbrt-v4 (Apache-2.0, Matt
+Pharr, Wenzel Jakob and Greg Humphreys); every modified pbrt file says so in its header. Parts
+of the render buffer, instancer and implicit-surface plugin are adapted from OpenUSD's
+hdEmbree (Tomorrow Open Source Technology License 1.0, Pixar), and
+`third_party/usd-blender-generated/pxr/pxr.h` is generated from OpenUSD; see
+`third_party/openusd/LICENSE.txt`.

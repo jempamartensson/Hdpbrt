@@ -1,3 +1,5 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
 // Houdini op: images (COP nodes) for textures, Houdini flavor only.
 //
 // Compiled with the HDK's defines (see CMakeLists.txt) and kept free of USD

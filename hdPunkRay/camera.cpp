@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // Camera sprim that also keeps transform samples for camera motion blur.
 #include "hdPunkRay.h"
@@ -69,7 +70,7 @@ void HdPunkRayCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
             const GfVec2f g = band("pbrt:sensorGreen", GfVec2f(650, 80));
             const GfVec2f b = band("pbrt:sensorBlue", GfVec2f(550, 80));
             std::ostringstream os;
-            os << " \"string sensor\" \"hdpbrtbands\" \"float hdpbrtsensorbands\" [" << r[0]
+            os << " \"string sensor\" \"punkraybands\" \"float punkraysensorbands\" [" << r[0]
                << " " << r[1] << " " << g[0] << " " << g[1] << " " << b[0] << " " << b[1] << "]";
             sensor = os.str();
         } else if (mode == "film") {
@@ -101,12 +102,12 @@ void HdPunkRayCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
                 if (f.empty())
                     TF_WARN("hdPunkRay: %s: pbrt:sensor table needs pbrt:sensorFile", GetId().GetText());
                 else
-                    os << " \"string sensor\" \"hdpbrttable\" \"string hdpbrtsensorfile\" "
+                    os << " \"string sensor\" \"punkraytable\" \"string punkraysensorfile\" "
                        << HdPunkRay_Quote(f);
             } else
                 os << " \"string sensor\" " << HdPunkRay_Quote(mode);
             if (!os.str().empty())
-                os << " \"bool hdpbrtrawsensor\" " << (raw ? "true" : "false");
+                os << " \"bool punkrayrawsensor\" " << (raw ? "true" : "false");
             sensor = os.str();
         } else if (mode != "cie1931" && !mode.empty()) {
             TF_WARN("hdPunkRay: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film, table, "
@@ -153,7 +154,7 @@ float HdPunkRayCamera::GetFilmExposure() const
     return _filmExposure;
 }
 
-// GPUPLAN L7.5: Film parameters of the hdpbrtfilm sensor from a stock JSON
+// GPUPLAN L7.5: Film parameters of the punkrayfilm sensor from a stock JSON
 // (data/film schema): a path, or a name looked up in $PUNKRAY_FILM_DIR and in
 // data/film next to the plugin.
 std::string HdPunkRay_FilmSensorParams(std::string const &stock, const char *who)
@@ -221,8 +222,8 @@ std::string HdPunkRay_FilmSensorParams(std::string const &stock, const char *who
         }
         std::ostringstream os;
         os.imbue(std::locale::classic());
-        os << " \"string sensor\" \"hdpbrtfilm\" \"float hdpbrtfilmilluminant\" " << cct
-           << " \"float hdpbrtfilmsensitivity\" [";
+        os << " \"string sensor\" \"punkrayfilm\" \"float punkrayfilmilluminant\" " << cct
+           << " \"float punkrayfilmsensitivity\" [";
         for (size_t i = 0; i < wl.size(); ++i)
             os << " " << wl[i] << " " << std::pow(10.0, r[i]) << " " << std::pow(10.0, g[i])
                << " " << std::pow(10.0, b[i]);

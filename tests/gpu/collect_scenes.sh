@@ -100,7 +100,7 @@ sed -i 's|^\(gen_film_scene .*\)$|\1 spp=256|' "$list"
 cp_scene=$(awk '$1 == "curves_points" {print $2}' "$list")
 if [ -n "$cp_scene" ]; then
   sed -e '/LightSource "infinite"/d' \
-      -e 's/"bool hdpbrtids" true/"bool hdpbrtids" true "bool hdpbrtalpha" true/' \
+      -e 's/"bool punkrayids" true/"bool punkrayids" true "bool punkrayalpha" true/' \
       "$cp_scene" > "$(dirname "$cp_scene")/nodome.pbrt"
   echo "curves_points_nodome $(dirname "$cp_scene")/nodome.pbrt" >> "$list"
 fi

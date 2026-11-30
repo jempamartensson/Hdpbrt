@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 //
 // Maps UsdPreviewSurface, MaterialX standard_surface and OpenPBR networks to
@@ -5,7 +6,7 @@
 //   metallic >= 0.5          -> conductor (reflectance = base color)
 //   transmission >= 0.5      -> dielectric (eta = ior)
 //   no specular lobe         -> diffuse (specular weight/color 0, or ior 1)
-//   otherwise                -> hdpbrtlayered (pbrt patch 12: GGX dielectric
+//   otherwise                -> punkraylayered (pbrt patch 12: GGX dielectric
 //                               specular over diffuse, MaterialX-style layering)
 // Base color and roughness can come from image textures (UsdUVTexture,
 // MaterialX image/tiledimage). Opacity becomes the shape's alpha (cut-out).
@@ -35,7 +36,7 @@ HdPunkRayMaterialDesc HdPunkRay_DefaultMaterial()
     return d;
 }
 
-const char *const HdPunkRay_DisplayColorTexture = "hdpbrt_displayColor";
+const char *const HdPunkRay_DisplayColorTexture = "punkray_displayColor";
 
 // GPUPLAN L9.2: a measured reflectance CSV (wavelength_nm,reflectance; '#'
 // comments, an optional header row) as pbrt's inline spectrum, clamped to [0, 1].
@@ -101,8 +102,8 @@ std::string HdPunkRay_MaterialLine(const HdPunkRayMaterialDesc &m, const GfVec3f
     os << m.otherParams;
     // Infrared reflectance (pbrt patch 38) on the diffuse base.
     const float ir = irReflectance >= 0 ? irReflectance : m.irReflectance;
-    if (ir >= 0 && m.writeReflectance && (m.type == "diffuse" || m.type == "hdpbrtlayered"))
-        os << " \"float hdpbrtir\" " << std::min(ir, 1.f) << " \"float hdpbrtiredge\" "
+    if (ir >= 0 && m.writeReflectance && (m.type == "diffuse" || m.type == "punkraylayered"))
+        os << " \"float punkrayir\" " << std::min(ir, 1.f) << " \"float punkrayiredge\" "
            << m.irEdge;
     os << "\n";
     return os.str();
@@ -247,7 +248,7 @@ struct _Builder {
     HdPunkRayMaterialDesc desc;
     int texCount = 0;
     HdPunkRayRenderDelegate *delegate = nullptr;  // for Houdini op: images
-    // Primvar readers become "hdpbrtprimvar" textures (surfaces); off for
+    // Primvar readers become "punkrayprimvar" textures (surfaces); off for
     // displacement, whose graphs read primvars per vertex themselves.
     bool primvarTextures = true;
     // Float textures that already give GGX alpha (squared roughness primvars).
@@ -255,14 +256,14 @@ struct _Builder {
 
     // Follow `input` on `node`: returns a named pbrt texture if it's driven by an
     // image, sets *fromPrimvar if it reads displayColor-like primvars.
-    // An "hdpbrtprimvar" texture (pbrt): the primvar interpolated over the
+    // An "punkrayprimvar" texture (pbrt): the primvar interpolated over the
     // mesh's triangles, `def` where a shape doesn't have it.
     std::string PrimvarTexture(const std::string &pv, int width, const GfVec4f &def,
                                const char *input, bool isColor, bool alpha = false) {
         std::string name = prefix + "_" + input + std::to_string(texCount++);
         std::ostringstream os;
         os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"")
-           << " \"hdpbrtprimvar\" \"string primvar\" " << HdPunkRay_Quote(pv);
+           << " \"punkrayprimvar\" \"string primvar\" " << HdPunkRay_Quote(pv);
         if (isColor)
             os << " \"float default\" [" << def[0] << " " << def[1] << " " << def[2] << "]";
         else
@@ -569,7 +570,7 @@ std::string HdPunkRay_SubsurfaceMedium(const std::string &name, const GfVec3f &c
     std::ostringstream m;
     m << "MakeNamedMedium " << HdPunkRay_Quote(name) << " \"string type\" \"homogeneous\""
       << _MediumSpectrum("sigma_a", sigA) << _MediumSpectrum("sigma_s", sigS)
-      << " \"float scale\" 1 \"float g\" " << g << " \"bool hdpbrtsss\" true\n";
+      << " \"float scale\" 1 \"float g\" " << g << " \"bool punkraysss\" true\n";
     return m.str();
 }
 
@@ -621,7 +622,7 @@ struct _MtlxMapper {
                << " \"float filmeta\" " << std::max(_Float(n, "thinfilm_ior", 1.5f), 1.f);
     }
 
-    // A metal-only hdpbrtlayered: the node's weight and its thin film.
+    // A metal-only punkraylayered: the node's weight and its thin film.
     void MetalWeightAndFilm(std::ostringstream &os, const HdMaterialNode2 &n) {
         const float w = std::max(_Float(n, "weight", 1), 0.f);
         if (std::fabs(w - 1.f) > 1e-6f)
@@ -648,8 +649,8 @@ struct _MtlxMapper {
     // (energy-preserving Oren-Nayar, pbrt patch 20; Typhoon uses EON whatever
     // energy_compensation says for the surface shaders, and here too).
     // burley_diffuse_bsdf (pbrt patch 33): Burley's diffuse with that roughness,
-    // flagged by "bool hdpbrtburley" (diffuse) or "bool diffuseburley"
-    // (hdpbrtlayered). Written even at roughness 0, which isn't Lambert.
+    // flagged by "bool punkrayburley" (diffuse) or "bool diffuseburley"
+    // (punkraylayered). Written even at roughness 0, which isn't Lambert.
     static std::string DiffuseRough(const HdMaterialNode2 *n, const char *name) {
         const bool burley = _Is(n, "ND_burley_diffuse_bsdf");
         if (!burley && !_Is(n, "ND_oren_nayar_diffuse_bsdf"))
@@ -660,12 +661,12 @@ struct _MtlxMapper {
         std::ostringstream os;
         os << " \"float " << name << "\" " << r;
         if (burley)
-            os << (std::string(name) == "roughness" ? " \"bool hdpbrtburley\" true"
+            os << (std::string(name) == "roughness" ? " \"bool punkrayburley\" true"
                                                     : " \"bool diffuseburley\" true");
         return os.str();
     }
 
-    // subsurface_bsdf as hdpbrtlayered's base: a random walk in an interior
+    // subsurface_bsdf as punkraylayered's base: a random walk in an interior
     // medium (pbrt patch 23). Returns the parameters to add (or nothing).
     std::string SubsurfaceBase(const HdMaterialNode2 *n, HdPunkRayMaterialDesc &d) {
         if (!_Is(n, "ND_subsurface_bsdf"))
@@ -686,7 +687,7 @@ struct _MtlxMapper {
     void Layered(const HdMaterialNode2 &spec, const HdMaterialNode2 *base,
                  HdPunkRayMaterialDesc &d) {
         std::ostringstream os;
-        d.type = "hdpbrtlayered";
+        d.type = "punkraylayered";
         if (base)
             DiffuseBase(*base, d);
         else
@@ -703,12 +704,12 @@ struct _MtlxMapper {
         d.otherParams = os.str();
     }
 
-    // Sheen over a diffuse base (or over nothing): hdpbrtlayered without
+    // Sheen over a diffuse base (or over nothing): punkraylayered without
     // specular. pbrlib's sheen roughness is the Charlie alpha.
     void Sheen(const HdMaterialNode2 &sheen, const HdMaterialNode2 *base,
                HdPunkRayMaterialDesc &d) {
         std::ostringstream os;
-        d.type = "hdpbrtlayered";
+        d.type = "punkraylayered";
         if (base)
             DiffuseBase(*base, d);
         else
@@ -750,10 +751,10 @@ struct _MtlxMapper {
                         const GfVec2f ta = _Vec2(*top, "roughness", GfVec2f(0.05f));
                         const GfVec2f ba = _Vec2(*base, "roughness", GfVec2f(0.05f));
                         if (ta != ba)
-                            os << " \"float hdpbrtreflectionuroughness\" " << std::max(ta[0], 0.f)
-                               << " \"float hdpbrtreflectionvroughness\" " << std::max(ta[1], 0.f);
+                            os << " \"float punkrayreflectionuroughness\" " << std::max(ta[0], 0.f)
+                               << " \"float punkrayreflectionvroughness\" " << std::max(ta[1], 0.f);
                     }
-                    os << " \"float eta\" " << _Float(*top, "ior", 1.5f) << " \"float hdpbrttopweight\" "
+                    os << " \"float eta\" " << _Float(*top, "ior", 1.5f) << " \"float punkraytopweight\" "
                        << std::min(std::max(_Float(*top, "weight", 1), 0.f), 1.f);
                     DielectricFilm(os, Film(*top) > 0 ? *top : *base);
                     const GfVec3f tint =
@@ -798,7 +799,7 @@ struct _MtlxMapper {
         } else if (_Is(n, "ND_sheen_bsdf")) {
             Sheen(*n, nullptr, d);
         } else if (_Is(n, "ND_subsurface_bsdf")) {
-            d.type = "hdpbrtlayered";
+            d.type = "punkraylayered";
             d.otherParams = " \"float specularweight\" 0" + SubsurfaceBase(n, d);
         } else if (IsDiffuse(n)) {
             d.type = "diffuse";
@@ -811,9 +812,9 @@ struct _MtlxMapper {
                << HdPunkRay_Rgb(_Clamp01(_Color(*n, "color", GfVec3f(1)) * _Float(*n, "weight", 1)));
             d.otherParams = os.str();
         } else if (_Is(n, "ND_conductor_bsdf") && Film(*n) > 0) {
-            // Thin film on a conductor: hdpbrtlayered's metal lobe alone
+            // Thin film on a conductor: punkraylayered's metal lobe alone
             // (pbrt patch 28: the film over a complex-index substrate).
-            d.type = "hdpbrtlayered";
+            d.type = "punkraylayered";
             d.writeReflectance = false;
             Rough(os, *n);
             os << " \"float specularweight\" 0 \"float metalweight\" 1"
@@ -824,7 +825,7 @@ struct _MtlxMapper {
         } else if (_Is(n, "ND_generalized_schlick_bsdf") && Film(*n) > 0) {
             // Thin film on a Schlick metal: the F82-tint metal lobe (color0,
             // color82; color90 and exponent are taken as 1 and 5).
-            d.type = "hdpbrtlayered";
+            d.type = "punkraylayered";
             d.writeReflectance = false;
             Rough(os, *n);
             os << " \"float specularweight\" 0 \"float metalweight\" 1"
@@ -1067,20 +1068,20 @@ bool HdPunkRay_PyroVolume(const HdMaterialNetwork2 &net, const HdMaterialNode2 &
     // worse here (blue 0.96 -> 0.87).
     os << " \"rgb sigma_a\" " << HdPunkRay_Rgb(sigA) << " \"rgb sigma_s\" " << HdPunkRay_Rgb(sigS)
        << " \"float scale\" " << std::max(num("densityscale", 1), 0.f) << " \"float g\" "
-       << std::min(std::max(num("anisotropy", 0), -0.99f), 0.99f) << " \"bool hdpbrtpyro\" true";
+       << std::min(std::max(num("anisotropy", 0), -0.99f), 0.99f) << " \"bool punkraypyro\" true";
     if (num("density_remapmode", 0) != 0) {
         const GfVec2f r = range("density_sourcerange");
-        os << " \"float hdpbrtdensityrange\" [" << r[0] << " " << r[1] << "]";
+        os << " \"float punkraydensityrange\" [" << r[0] << " " << r[1] << "]";
     }
     if (fire) {
         const GfVec2f ir = range("fireintrange"), cr = range("firecolorrange");
-        os << " \"bool hdpbrtfire\" true \"float hdpbrtfireintscale\" " << num("fireintscale", 1)
-           << " \"float hdpbrtfireintrange\" [" << ir[0] << " " << ir[1] << "]"
-           << " \"integer hdpbrtfirecolormode\" " << int(num("firecolormode", 0))
-           << " \"float hdpbrtfirecolorrange\" [" << cr[0] << " " << cr[1] << "]"
-           << " \"float hdpbrtfiretempscale\" " << num("firetempscale", 2500);
+        os << " \"bool punkrayfire\" true \"float punkrayfireintscale\" " << num("fireintscale", 1)
+           << " \"float punkrayfireintrange\" [" << ir[0] << " " << ir[1] << "]"
+           << " \"integer punkrayfirecolormode\" " << int(num("firecolormode", 0))
+           << " \"float punkrayfirecolorrange\" [" << cr[0] << " " << cr[1] << "]"
+           << " \"float punkrayfiretempscale\" " << num("firetempscale", 2500);
         if (int(num("firecolormode", 0)) == 1) {
-            os << " \"float hdpbrtfirebbtable\" [";
+            os << " \"float punkrayfirebbtable\" [";
             // Measured in Rec.709; converted like a light's color temperature.
             for (const float(&e)[4] : _karmaBlackbody) {
                 const GfVec3f c = t_workingSpace.FromRec709(GfVec3f(e[1], e[2], e[3]));
@@ -1430,7 +1431,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             float roughUncoated = -1, roughCoated = -1, coatDarkK = 0;
             float iorUncoated = -1, iorCoated = -1;  // OpenPBR: specular IOR without / under the coat
             GfVec3f coatTint(1.f);
-            // Metal inside hdpbrtlayered (patch 18), mixed by metalness:
+            // Metal inside punkraylayered (patch 18), mixed by metalness:
             // OpenPBR F82-tint, standard_surface artistic IOR. Other shaders
             // keep pbrt's conductor.
             bool layeredMetal = false, metalF82 = false;
@@ -1443,11 +1444,11 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             bool glassMultiScatter = false;
             // standard_surface glass is MaterialX's layer(specular R over
             // transmission T): T keeps its own 1 - F and also pays the top's
-            // 1 - w E_R(wo), as Typhoon (pbrt patch 17's hdpbrttopweight).
+            // 1 - w E_R(wo), as Typhoon (pbrt patch 17's punkraytopweight).
             float glassTopWeight = 0;
             // Dispersion (OpenPBR): Abbe number of the glass, 0 for none.
             float dispAbbe = 0;
-            // Thin film on the specular layer (patch 22; hdpbrtlayered only):
+            // Thin film on the specular layer (patch 22; punkraylayered only):
             // weight, thickness in nm, film IOR.
             float filmW = 0, filmNm = 0, filmIor = 1.4f;
             // Subsurface (patch 23): weight, walk albedo, mean free path,
@@ -1482,7 +1483,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
                 coatW = std::min(std::max(_Float(*surf, "clearcoat", 0), 0.f), 1.f);
                 coatRough = _Float(*surf, "clearcoatRoughness", 0.01f);
                 coatIor = 1.5f;
-                // Metal: the metal lobe of hdpbrtlayered with F0 = diffuseColor
+                // Metal: the metal lobe of punkraylayered with F0 = diffuseColor
                 // and a white edge (the spec's Schlick Fresnel), constant or
                 // varying metallic alike.
                 layeredMetal = metalF82 = true;
@@ -1765,7 +1766,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             auto layeredEta = [&]() -> std::string {
                 if (!vCoat.Varies() || iorCoated <= 0)
                     return {};
-                return _Builder::Param("hdpbrteta",
+                return _Builder::Param("punkrayeta",
                                        b.Mix(Val{"", GfVec3f(iorUncoated)}, Val{"", GfVec3f(iorCoated)},
                                              vCoat, false, "eta"),
                                        false);
@@ -1792,7 +1793,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             };
             if (layeredMetal && (metallic > 0 || vMetal.Varies()) &&
                 (metallic >= 0.5f || transmission < 0.5f)) {
-                d.type = "hdpbrtlayered";
+                d.type = "punkraylayered";
                 roughParam("roughness");
                 other << " \"float eta\" " << ior << layeredEta();
                 if (noSpecular || metallic >= 1.f)
@@ -1867,16 +1868,16 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
                     other << " \"float eta\" " << ior;
                 // MaterialX: the reflection stays at specular_roughness, only
                 // the transmission gets the extra roughness (pbrt dielectric
-                // "hdpbrtreflectionroughness", alpha like "roughness").
+                // "punkrayreflectionroughness", alpha like "roughness").
                 const float reflRough = std::min(std::max(rough, 0.f), 1.f);
                 rough = std::min(std::max(rough + transExtraRough, 0.f), 1.f);
                 roughParam("roughness");
                 if (roughTex.empty() && rough != reflRough)
-                    other << " \"float hdpbrtreflectionroughness\" " << reflRough * reflRough;
+                    other << " \"float punkrayreflectionroughness\" " << reflRough * reflRough;
                 if (glassMultiScatter && rough > 0)
-                    other << " \"bool hdpbrtmultiscatter\" true";
+                    other << " \"bool punkraymultiscatter\" true";
                 if (glassTopWeight > 0)
-                    other << " \"float hdpbrttopweight\" " << glassTopWeight;
+                    other << " \"float punkraytopweight\" " << glassTopWeight;
                 // Interior medium, MaterialX's conversion: extinction
                 // -ln(color) / depth, scattering scatter / depth, absorption
                 // the difference shifted so that no channel is negative.
@@ -1908,7 +1909,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
                        !(thinWalled && transmission > 0)) {
                 d.type = "diffuse";
             } else {
-                d.type = "hdpbrtlayered";
+                d.type = "punkraylayered";
                 roughParam("roughness");
                 other << " \"float eta\" " << ior << layeredEta();
                 if (noSpecular)
@@ -1951,14 +1952,14 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             diffRough = std::min(std::max(diffRough, 0.f), 1.f);
             if ((diffRough > 0 || vDiffRough.Varies()) && d.type == "diffuse")
                 other << _Builder::Param("roughness", vDiffRough, false);
-            else if ((diffRough > 0 || vDiffRough.Varies()) && d.type == "hdpbrtlayered")
+            else if ((diffRough > 0 || vDiffRough.Varies()) && d.type == "punkraylayered")
                 other << _Builder::Param("diffuseroughness", vDiffRough, false);
-            if (sssWalk && d.type == "hdpbrtlayered" && d.mediumName.empty()) {
+            if (sssWalk && d.type == "punkraylayered" && d.mediumName.empty()) {
                 other << " \"float subsurface\" " << sssW;
                 d.mediumName = pfx + "_sss";
                 d.textures += HdPunkRay_SubsurfaceMedium(d.mediumName, sssColor, sssRadius, sssAniso);
             }
-            if (filmW > 0 && filmNm > 0 && (d.type == "hdpbrtlayered" || d.type == "dielectric"))
+            if (filmW > 0 && filmNm > 0 && (d.type == "punkraylayered" || d.type == "dielectric"))
                 other << " \"float filmweight\" " << filmW << " \"float filmthickness\" " << filmNm
                       << " \"float filmeta\" " << filmIor;
             d.otherParams = other.str();

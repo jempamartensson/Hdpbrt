@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // Shared by the geometry rprims (mesh, curves, points).
 #include "hdPunkRay.h"
@@ -173,13 +174,13 @@ std::string HdPunkRay_ShapePrimvarParams(std::vector<std::pair<std::string, int>
                                       std::vector<std::vector<float>> const &values, int count)
 {
     std::ostringstream os;
-    os << " \"string hdpbrtshapeprimvars\" [";
+    os << " \"string punkrayshapeprimvars\" [";
     for (const auto &n : names)
         os << " " << HdPunkRay_Quote(n.first) << " \"" << n.second << "\"";
     os << " ]";
     if (count != 1)
-        os << " \"integer hdpbrtshapeprimvarcount\" " << count;
-    os << " \"float hdpbrtshapeprimvarvalues\" [";
+        os << " \"integer punkrayshapeprimvarcount\" " << count;
+    os << " \"float punkrayshapeprimvarvalues\" [";
     char buf[32];
     for (const auto &v : values)
         for (float f : v) {
@@ -404,12 +405,12 @@ static std::string _MotionTransform(const std::vector<GfMatrix4d> &keys,
         return "ActiveTransform StartTime Transform " + HdPunkRay_Matrix(keys[0]) +
                " ActiveTransform EndTime Transform " + HdPunkRay_Matrix(keys[1]) +
                " ActiveTransform All";
-    std::string m = "Attribute \"shape\" \"float hdpbrtmotionxforms\" [";
+    std::string m = "Attribute \"shape\" \"float punkraymotionxforms\" [";
     for (const GfMatrix4d &k : keys) {
         std::string one = HdPunkRay_Matrix(k);  // "[a b ...]"
         m += " " + one.substr(1, one.size() - 2);
     }
-    m += " ] \"float hdpbrtmotiontimes\" [";
+    m += " ] \"float punkraymotiontimes\" [";
     char buf[32];
     for (float t : times) {
         snprintf(buf, sizeof(buf), " %.9g", t);
@@ -477,7 +478,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                 os << mat.textures;
         }
     }
-    // Per-vertex primvars for "hdpbrtprimvar" textures (meshes only; other
+    // Per-vertex primvars for "punkrayprimvar" textures (meshes only; other
     // shapes give _PrimvarFile nothing and the textures their defaults).
     // name, width -> file; the displacement graph's are added below.
     std::vector<std::pair<std::pair<std::string, int>, std::string>> pvFiles;
@@ -553,9 +554,9 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     std::string displayColorTex;
     if (haveCd) {
         displayColorTex = HdPunkRay_DisplayColorTexture;
-        if (ctx.texturesWritten.insert(SdfPath("/__hdpbrt_displayColor")).second)
+        if (ctx.texturesWritten.insert(SdfPath("/__punkray_displayColor")).second)
             os << "Texture " << HdPunkRay_Quote(displayColorTex)
-               << " \"spectrum\" \"hdpbrtprimvar\" \"string primvar\" \"displayColor\"\n";
+               << " \"spectrum\" \"punkrayprimvar\" \"string primvar\" \"displayColor\"\n";
     }
     std::string matLine = HdPunkRay_MaterialLine(mat, _hasDisplayColor ? &_displayColor : nullptr,
                                               _irReflectance, displayColorTex, _reflectanceSpectrum);
@@ -566,10 +567,10 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         _CanEmit() && (mat.emission[0] > 0 || mat.emission[1] > 0 || mat.emission[2] > 0 ||
                        !mat.emissionTexture.empty());
 
-    // hdpbrtprimid: Hydra's prim id, streamed back by pbrt for the primId AOV
+    // punkrayprimid: Hydra's prim id, streamed back by pbrt for the primId AOV
     // (selection). Alpha cut-outs go on the shapes too.
     std::ostringstream extra;
-    extra << " \"integer hdpbrtprimid\" " << prim.GetPrimId();
+    extra << " \"integer punkrayprimid\" " << prim.GetPrimId();
     // Light linking: the collections this prim is in (pbrt patch 9).
     extra << _delegate->LinkParam(_categories);
     float alpha = mat.opacity * _displayOpacity;
@@ -589,11 +590,11 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         }
     } else if (displaced) {
         if (!mat.displacementGraph.empty()) {
-            extra << " \"string hdpbrtgraph\" " << HdPunkRay_Quote(mat.displacementGraph)
-                  << " \"float hdpbrtgraphcamera\" [" << ctx.cameraPos[0] << " "
+            extra << " \"string punkraygraph\" " << HdPunkRay_Quote(mat.displacementGraph)
+                  << " \"float punkraygraphcamera\" [" << ctx.cameraPos[0] << " "
                   << ctx.cameraPos[1] << " " << ctx.cameraPos[2] << "]";
             if (!mat.displacementGraphImages.empty()) {
-                extra << " \"string hdpbrtgraphimages\" [";
+                extra << " \"string punkraygraphimages\" [";
                 for (const std::string &f : mat.displacementGraphImages)
                     extra << " " << HdPunkRay_Quote(f);
                 extra << " ]";
@@ -605,7 +606,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                     slots << " " << HdPunkRay_Quote(pv.first) << " \"" << pv.second << "\"";
                     addPrimvar(pv.first, pv.second);
                 }
-                extra << " \"string hdpbrtgraphprimvars\" [" << slots.str() << " ]";
+                extra << " \"string punkraygraphprimvars\" [" << slots.str() << " ]";
             }
         } else {
             extra << " \"texture displacement\" " << HdPunkRay_Quote(mat.displacementTexture);
@@ -620,25 +621,25 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
             _dicingMaxTriangles > 0
                 ? _dicingMaxTriangles
                 : _delegate->GetSetting<int>(HdPunkRaySettingsTokens->dicingMaxTriangles, 20000000);
-        extra << " \"float hdpbrtdicepixel\" " << ctx.dicePixel << " \"float hdpbrtdicerate\" "
-              << std::min(std::max(0.05f, rate), 1e4f) << " \"integer hdpbrtdicemaxtris\" "
+        extra << " \"float punkraydicepixel\" " << ctx.dicePixel << " \"float punkraydicerate\" "
+              << std::min(std::max(0.05f, rate), 1e4f) << " \"integer punkraydicemaxtris\" "
               << std::max(1000, maxTris);
         if (ctx.diceOrtho)
-            extra << " \"bool hdpbrtdiceortho\" true";
+            extra << " \"bool punkraydiceortho\" true";
         extra << ctx.diceView;
         if (mat.displacementVector) {
             const GfVec3f &vs = mat.displacementVectorScale, &vb = mat.displacementVectorBias;
-            extra << " \"bool hdpbrtvectordisplacement\" true \"float hdpbrtvdispscale\" ["
-                  << vs[0] << " " << vs[1] << " " << vs[2] << "] \"float hdpbrtvdispbias\" ["
+            extra << " \"bool punkrayvectordisplacement\" true \"float punkrayvdispscale\" ["
+                  << vs[0] << " " << vs[1] << " " << vs[2] << "] \"float punkrayvdispbias\" ["
                   << vb[0] << " " << vb[1] << " " << vb[2] << "]";
         }
         if (mat.displacementScale != 1.f)
-            extra << " \"float hdpbrtdisplacementscale\" " << mat.displacementScale;
+            extra << " \"float punkraydisplacementscale\" " << mat.displacementScale;
         if (mat.displacementOffset != 0.f)
-            extra << " \"float hdpbrtdisplacementoffset\" " << mat.displacementOffset;
+            extra << " \"float punkraydisplacementoffset\" " << mat.displacementOffset;
     }
     if (!pvFiles.empty()) {
-        extra << " \"string hdpbrtprimvars\" [";
+        extra << " \"string punkrayprimvars\" [";
         for (const auto &e : pvFiles)
             extra << " " << HdPunkRay_Quote(e.first.first) << " \"" << e.first.second << "\" "
                   << HdPunkRay_Quote(e.second);
@@ -652,7 +653,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     auto diceShapes = [&](const GfMatrix4d &worldFromObject) {
         if (!displaced || !_CanDisplace() || shapes.empty() || shapes.back() != '\n')
             return shapes;
-        return shapes.substr(0, shapes.size() - 1) + " \"float hdpbrtdicexform\" " +
+        return shapes.substr(0, shapes.size() - 1) + " \"float punkraydicexform\" " +
                HdPunkRay_Matrix(worldFromObject) + "\n";
     };
     os << "# " << prim.GetId().GetString() << "\n";
@@ -665,7 +666,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         areaLight = "AreaLightSource \"diffuse\" \"rgb L\" " +
                     HdPunkRay_Rgb(tex ? GfVec3f(1.f) : mat.emission);
         if (tex)
-            areaLight += " \"string hdpbrtltexture\" " + HdPunkRay_Quote(mat.emissionTexture);
+            areaLight += " \"string punkrayltexture\" " + HdPunkRay_Quote(mat.emissionTexture);
         areaLight += "\n  ";
     }
     if (!_instanced) {
@@ -681,7 +682,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
             os << "  " << shapes << "AttributeEnd\n";
         } else {
             // N-key transform motion only exists for object instances.
-            std::string name = "hdpbrt_obj_" + std::to_string(ctx.objectCounter++);
+            std::string name = "punkray_obj_" + std::to_string(ctx.objectCounter++);
             os << "ObjectBegin " << HdPunkRay_Quote(name) << "\n  Identity\n  " << matLine << "  "
                << areaLight << diceShapes(xf.front()) << "ObjectEnd\nAttributeBegin "
                << (motionAttr.empty() ? xform : motionAttr) << " ObjectInstance "
@@ -689,7 +690,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         }
         ++ctx.numMeshes;
     } else {
-        std::string name = "hdpbrt_obj_" + std::to_string(ctx.objectCounter++);
+        std::string name = "punkray_obj_" + std::to_string(ctx.objectCounter++);
         GfMatrix4d nearest = xf[0] * inst[0][0];
         if (displaced) {
             double best = 1e300;
@@ -704,7 +705,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         }
         os << "ObjectBegin " << HdPunkRay_Quote(name) << "\n  Identity\n  " << matLine << "  "
            << areaLight << diceShapes(nearest) << "ObjectEnd\n";
-        // hdpbrtinstanceid: the instance index Hydra expects in the instanceId
+        // punkrayinstanceid: the instance index Hydra expects in the instanceId
         // AOV (flattened over nested instancers, see HdPunkRayInstancer).
         std::vector<GfMatrix4d> keys(nx);
         for (size_t i = 0; i < inst[0].size(); ++i) {
@@ -714,7 +715,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
             const std::string xform = _MotionTransform(keys, xTimes, &motionAttr);
             os << "AttributeBegin " << xform << (xform.empty() ? "" : " ") << motionAttr
                << (motionAttr.empty() ? "" : " ")
-               << "Attribute \"shape\" \"integer hdpbrtinstanceid\" " << i;
+               << "Attribute \"shape\" \"integer punkrayinstanceid\" " << i;
             // The instance's own collections (pbrt ORs them into the
             // prototype shapes' membership).
             const std::string links =
@@ -732,8 +733,8 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                         vals << " " << ip.values[i * ip.width + k];
                 }
                 if (!names.str().empty())
-                    os << " Attribute \"shape\" \"string hdpbrtinstanceprimvars\" [" << names.str()
-                       << " ] \"float hdpbrtinstanceprimvarvalues\" [" << vals.str() << " ]";
+                    os << " Attribute \"shape\" \"string punkrayinstanceprimvars\" [" << names.str()
+                       << " ] \"float punkrayinstanceprimvarvalues\" [" << vals.str() << " ]";
             }
             os << " ObjectInstance " << HdPunkRay_Quote(name) << " AttributeEnd\n";
         }

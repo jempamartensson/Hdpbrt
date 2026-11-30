@@ -1,7 +1,7 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
 // hdPunkRay: runs pbrt-v4 as a child process and receives its progressive image
 // through pbrt's display-server (tev) protocol on a localhost socket.
-//
-// SPDX-License-Identifier: Apache-2.0
 #ifndef HDPUNKRAY_SESSION_H
 #define HDPUNKRAY_SESSION_H
 
@@ -14,7 +14,7 @@
 #include <vector>
 #include <sys/types.h>
 
-namespace hdpbrt {
+namespace punkray {
 
 class PbrtSession {
 public:
@@ -123,6 +123,6 @@ private:
     std::string _replyBuffer;
 };
 
-} // namespace hdpbrt
+} // namespace punkray
 
 #endif

@@ -22,13 +22,13 @@
 # RMSE and means depend on how many land in each image: values above --clamp (10) x
 # the reference's 99.9th percentile (per channel) are clamped in all three
 # images before the statistics (--clamp 0 turns this off).
-# --aovs: also compare the first-hit channels pbrt writes with HDPBRT_DUMP_AOVS
+# --aovs: also compare the first-hit channels pbrt writes with PUNKRAY_DUMP_AOVS
 # (<image>.za.pfm: depth, coverage; <image>.ids.pfm: primId, instanceId) for
 # scenes whose film records them. The test backend is rendered at seed 0 too,
 # so camera samples match: ids must be equal and depth within 1e-4 relative
 # where both have a hit; coverage passes like a color channel (noise floor).
 # --guides (with --aovs): render each scene from a copy next to it
-# (<scene>.guides.pbrt) whose rgb film has "bool hdpbrtdenoiseaux" true, and
+# (<scene>.guides.pbrt) whose rgb film has "bool punkraydenoiseaux" true, and
 # compare the denoiser guides (<image>.albedo.pfm, .normal.pfm, GPUPLAN L3) at
 # seed 0: equal within 1e-3 except --aov-tol of the pixels, or RMSE within 1.25x
 # the reference's seed-to-seed floor (aovs=stat scenes: reported, not checked). The color comparison is unaffected.
@@ -97,7 +97,7 @@ def render(backend, name, scene, seed, spp):
     t = time.time()
     env = dict(os.environ)
     if args.aovs:
-        env['HDPBRT_DUMP_AOVS'] = '1'
+        env['PUNKRAY_DUMP_AOVS'] = '1'
     r = subprocess.run(cmd, cwd=os.path.dirname(scene), capture_output=True, text=True,
                        timeout=args.timeout, env=env)
     dt = time.time() - t
@@ -126,7 +126,7 @@ rows = []
 def with_guides(scene):
     out = scene[:-len('.pbrt')] + '.guides.pbrt' if scene.endswith('.pbrt') else scene + '.guides'
     src = open(scene).read()
-    new, n = re.subn(r'^(Film\s+"rgb")', r'\1 "bool hdpbrtdenoiseaux" true', src, count=1,
+    new, n = re.subn(r'^(Film\s+"rgb")', r'\1 "bool punkraydenoiseaux" true', src, count=1,
                      flags=re.M)
     if n == 0:
         return scene

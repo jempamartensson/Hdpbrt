@@ -1,4 +1,6 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+
 #include "hdPunkRay.h"
 #include "env.h"
 #include "renderBuffer.h"
@@ -539,7 +541,7 @@ std::string HdPunkRayRenderDelegate::LinkParam(VtArray<TfToken> const &categorie
     std::lock_guard<std::mutex> l(_linkMutex);
     if (_linkBits.empty())
         return {};
-    std::string s = " \"integer hdpbrtlinks\" [";
+    std::string s = " \"integer punkraylinks\" [";
     bool any = false;
     for (TfToken const &c : categories) {
         auto it = _linkBits.find(c);
@@ -819,8 +821,8 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     os << "ColorSpace " << HdPunkRay_Quote(GetWorkingSpace().pbrtName) << "\n";
     os << "Film \"rgb\" \"string filename\" " << HdPunkRay_Quote(pfm)
        << " \"integer xresolution\" " << width << " \"integer yresolution\" " << height
-       << " \"bool hdpbrtdepth\" true \"bool hdpbrtids\" true"
-       << " \"bool hdpbrtkeepcolorspace\" true" << lens.sensor;
+       << " \"bool punkraydepth\" true \"bool punkrayids\" true"
+       << " \"bool punkraykeepcolorspace\" true" << lens.sensor;
     // GPUPLAN L6.5: a real lens images onto a film of the camera's size.
     if (!lens.lensFile.empty() && lens.filmDiagonalMm > 0.f) {
         char d[64];
@@ -842,11 +844,11 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         }
     }
     if (!hasEnvironment)
-        os << " \"bool hdpbrtalpha\" true";
+        os << " \"bool punkrayalpha\" true";
     // GPUPLAN L3: OpenImageDenoise on the finished image (albedo and normal
     // guides from the first hit); the viewport shows it once pbrt is done.
     if (GetSetting<bool>(HdPunkRaySettingsTokens->denoise, false))
-        os << " \"bool hdpbrtdenoise\" true";
+        os << " \"bool punkraydenoise\" true";
     os << "\n";
     os << "Sampler " << HdPunkRay_Quote(GetSetting<std::string>(HdPunkRaySettingsTokens->sampler,
                                                              "zsobol"))
@@ -894,20 +896,20 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         sy1 = (1 + proj[2][1]) / proj[1][1];
         if (!lens.lensFile.empty()) {
             // GPUPLAN L6.5: pbrt's realistic camera through the lens file; pbrt
-            // sets the stop for the f-number (hdpbrtfstop) and warns when the
+            // sets the stop for the f-number (punkrayfstop) and warns when the
             // lens's focal length differs from USD's by more than 5%.
             char l[256];
             snprintf(l, sizeof(l),
                      "Camera \"realistic\" \"string lensfile\" %s \"float focusdistance\" %.9g"
-                     " \"bool hdpbrtnormalizeexposure\" true",
+                     " \"bool punkraynormalizeexposure\" true",
                      HdPunkRay_Quote(lens.lensFile).c_str(), lens.focusDistance);
             os << l;
             if (lens.fStop > 0.f) {
-                snprintf(l, sizeof(l), " \"float hdpbrtfstop\" %.9g", lens.fStop);
+                snprintf(l, sizeof(l), " \"float punkrayfstop\" %.9g", lens.fStop);
                 os << l;
             }
             if (lens.focalLengthMm > 0.f) {
-                snprintf(l, sizeof(l), " \"float hdpbrtfocallength\" %.9g", lens.focalLengthMm);
+                snprintf(l, sizeof(l), " \"float punkrayfocallength\" %.9g", lens.focalLengthMm);
                 os << l;
             }
             if (!lens.aperture.empty())
@@ -940,7 +942,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     // Files rewritten under the same name (COP images) so far: part of the
     // world a persistent pbrt compares (GPUPLAN L4 B).
     if (_fileEpoch > 0)
-        os << "# hdpbrt rewritten files " << _fileEpoch.load() << "\n";
+        os << "# punkray rewritten files " << _fileEpoch.load() << "\n";
     HdPunkRayWriteContext ctx;
     // Screen-space dicing: the screen window is in tan units (fov 90) or
     // camera-space units (orthographic), so its width over xres is a pixel.
@@ -953,9 +955,9 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         GfMatrix4d renderToWorld(1.0);
         renderToWorld.SetTranslate(ctx.cameraPos);
         char w[160];
-        snprintf(w, sizeof(w), " \"float hdpbrtdicewindow\" [%.9g %.9g %.9g %.9g]", sx0, sx1,
+        snprintf(w, sizeof(w), " \"float punkraydicewindow\" [%.9g %.9g %.9g %.9g]", sx0, sx1,
                  sy0, sy1);
-        ctx.diceView = " \"float hdpbrtdiceview\" " + HdPunkRay_Matrix(renderToWorld * view) + w;
+        ctx.diceView = " \"float punkraydiceview\" " + HdPunkRay_Matrix(renderToWorld * view) + w;
     }
     {
         os << lightText;

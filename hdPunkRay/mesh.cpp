@@ -1,4 +1,6 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+
 #include "hdPunkRay.h"
 #include "env.h"
 #include "pxr/base/gf/transform.h"

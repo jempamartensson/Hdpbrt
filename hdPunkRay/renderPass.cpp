@@ -1,4 +1,6 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
+
 #include "hdPunkRay.h"
 #include "env.h"
 #include "renderBuffer.h"
@@ -281,7 +283,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         _imageVersion = 0;
     }
 
-    hdpbrt::PbrtSession &session = _delegate->GetSession();
+    punkray::PbrtSession &session = _delegate->GetSession();
     int iw = 0, ih = 0;
     const bool wantIds = primId || instanceId;
     if (session.Snapshot(&_image, &iw, &ih, &_imageVersion, depth ? &_depth : nullptr,

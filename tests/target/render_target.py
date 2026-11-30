@@ -187,7 +187,7 @@ def main():
         fov = 12.0
         name = 'view_%02d' % v
         scene = ['Film "rgb" "string filename" "%s.pfm" "integer xresolution" 1200 "integer yresolution" 800 '
-                 '"string sensor" "%s" "bool hdpbrtrawsensor" true "float iso" %g'
+                 '"string sensor" "%s" "bool punkrayrawsensor" true "float iso" %g'
                  % (name, a.sensor, 100 * a.exposure),
                  'Sampler "zsobol" "integer pixelsamples" %d' % a.spp,
                  'Integrator "volpath" "integer maxdepth" 3',

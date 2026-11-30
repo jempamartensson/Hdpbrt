@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // UsdGeom implicit surfaces (Sphere, Cylinder, Cone, Capsule) as exact pbrt
 // shapes. Hydra's to-mesh conversion gives ~10-segment Catmull-Clark meshes,

@@ -1,5 +1,7 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+// SPDX-License-Identifier: Apache-2.0
 // hdPunkRay: UsdVolParticleField3DGaussianSplat (Hydra prim type particleField)
-// as a pbrt "hdpbrtgaussians" shape (GPUPLAN L5). The splat arrays (float or
+// as a pbrt "punkraygaussians" shape (GPUPLAN L5). The splat arrays (float or
 // half, as UsdVol authors them) go to a binary file in the render's temp
 // directory; pbrt treats splats as semi-transparent emitters (shapes.h).
 #include "hdPunkRay.h"
@@ -200,7 +202,7 @@ std::string HdPunkRayParticleField::_Shapes(std::string const &extra) const
         _delegate->GetSetting<float>(HdPunkRaySettingsTokens->splatIntensity, 1.f);
     char buf[64];
     snprintf(buf, sizeof(buf), " \"float scale\" %.9g", scale);
-    return "Shape \"hdpbrtgaussians\" \"string filename\" " + HdPunkRay_Quote(_file) + buf +
+    return "Shape \"punkraygaussians\" \"string filename\" " + HdPunkRay_Quote(_file) + buf +
            extra + "\n";
 }
 

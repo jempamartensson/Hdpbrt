@@ -1,9 +1,9 @@
-# hdPbrt: pbrt-v4 as a Hydra render delegate (Houdini 22 + Blender 5.3)
+# Punk Ray: pbrt-v4 as a Hydra render delegate (Houdini 22 + Blender 5.3)
 
 Built 2026-11-22 by Claude. CPU only (pbrt-v4 has no ROCm/HIP backend; its GPU path is CUDA/OptiX).
 
 There was no existing open-source pbrt Hydra delegate (searched the web and GitHub for
-hdPbrt / "pbrt hydra" / "pbrt usd delegate"), so `hdPbrt/` is new code. It borrows small
+Punk Ray / "pbrt hydra" / "pbrt usd delegate"), so `Punk Ray/` is new code. It borrows small
 pieces (render buffer, instancer, implicit-surface scene index plugin) from USD's hdEmbree.
 
 ## Use it
@@ -15,7 +15,7 @@ pieces (render buffer, instancer, implicit-surface scene index plugin) from USD'
 - **rez:** `rez env houdini-22 hdpbrt -- houdini` (package in `~/dev/rez_packages/hdpbrt/0.1.0`).
 - **Blender 5.3:** Preferences > Add-ons > enable **Hydra pbrt render engine**, then choose
   **Hydra pbrt** as the render engine. Settings are in Render Properties > pbrt.
-  The add-on is a symlink in `~/.config/blender/5.3/scripts/addons/hydra_pbrt`.
+  The add-on is a symlink in `~/.config/blender/5.3/scripts/addons/hydra_punkray`.
   It only works in Blender 5.3 (the build is tied to Blender's USD 26.08).
 - **Render settings** (Houdini: Render Settings LOP custom attributes or viewport delegate
   options; Blender: the add-on panel): `pbrt:pixelSamples` (256), `pbrt:maxDepth` (5),
@@ -42,16 +42,16 @@ Instead:
 3. pbrt streams its progressive image (waves of 1, 2, 4, ... 64 spp) over its tev
    display-server protocol to a socket the delegate listens on. The final image is read
    from the PFM pbrt writes when it exits.
-4. pbrt is patched (branch `hdpbrt` in `src/pbrt-v4`; see `patches/`) to exit when its parent
+4. pbrt is patched (branch `punkray` in `src/pbrt-v4`; see `patches/`) to exit when its parent
    process dies (`PBRT_PARENT_PID`), so a Houdini crash doesn't leave renders running.
    The delegate strips `LD_LIBRARY_PATH` when it starts pbrt so Houdini's/Blender's
    bundled libraries don't leak into it.
 
-Temp files go to `$HDPBRT_TMPDIR` or `/tmp/hdpbrt-<pid>-XXXXXX`, removed when the delegate
+Temp files go to `$PUNKRAY_TMPDIR` or `/tmp/punkray-<pid>-XXXXXX`, removed when the delegate
 is destroyed; dirs of dead processes are cleaned at the next start.
-Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
-`HDPBRT_DEBUG=1` prints each mesh's primvars. `HDPBRT_PBRT_EXECUTABLE` overrides pbrt's path
-(default: `pbrt` next to hdPbrt.so).
+Debug: `PUNKRAY_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
+`PUNKRAY_DEBUG=1` prints each mesh's primvars. `PUNKRAY_PBRT_EXECUTABLE` overrides pbrt's path
+(default: `pbrt` next to hdPunkRay.so).
 
 ## What is translated
 
@@ -62,7 +62,7 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   - **Volumes:** `Volume` rprims with `openvdbAsset` fields (and `houdiniFieldAsset` fields
     whose file is on disk; Houdini's in-memory `op:` volumes get a warning: cache them to
     disk). The field named `density` (else the first) and an optional `temperature` field
-    in the same file are converted to NanoVDB by `hdpbrt_vdb2nvdb` (next to pbrt; cached per
+    in the same file are converted to NanoVDB by `punkray_vdb2nvdb` (next to pbrt; cached per
     file, mtime and grid), which also writes the density's world-space active-voxel bounds.
     The scene gets `MakeNamedMedium "nanovdb"` under the volume's transform and an
     outward-facing `interface` box over those bounds (pbrt picks the entered medium from
@@ -71,7 +71,7 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
     `pbrt:volumeDensity` (1); temperature emits only with `pbrt:volumeTemperatureScale` > 0
     (blackbody of temperature x scale). Volumes don't write depth or ids, don't move and
     aren't instanced; the camera must be outside them.
-  - **hdpbrt_vdb2nvdb** (`tools/vdb2nvdb.cpp`) is built with the Houdini flavor against
+  - **punkray_vdb2nvdb** (`tools/vdb2nvdb.cpp`) is built with the Houdini flavor against
     `libopenvdb_sesi` (OpenVDB 13) and pbrt's own NanoVDB 32.3 headers
     (`-DPBRT_SOURCE`), so the file version matches pbrt's reader. pbrt's
     `OpenToNanoVDB.h` assigns OpenVDB 11+'s 64-bit `nodeCount()` to `uint32_t`, so CMake
@@ -125,7 +125,7 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   exposure model, separate from the depth-of-field fStop). Applied when the render pass has
   exposure compensation enabled (Hydra's default) and the `enableExposureCompensation`
   render setting is on, as in Typhoon. Checked with `tests/typhoon/exposure_scene.usda`
-  (Sunny 16 gives mid grey; hdPbrt and Typhoon agree to 4 decimals). Houdini's free camera
+  (Sunny 16 gives mid grey; Punk Ray and Typhoon agree to 4 decimals). Houdini's free camera
   has scale 1.
   The default lights HdxTaskController adds (GlfSimpleLight camera light at intensity 15000)
   are ignored; a scene without lights gets a uniform white environment.
@@ -142,10 +142,10 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   ignores shaping, so tight cones are noisier.
 - **Light linking** (UsdLuxLightAPI `lightLink` / `shadowLink` collections, pbrt patch 9):
   Hydra resolves the collections only with `HdsiLightLinkingSceneIndex` in the scene index
-  chain, which hdPbrt registers for itself (as hdPrman does). Lights then report a
+  chain, which Punk Ray registers for itself (as hdPrman does). Lights then report a
   category token per non-trivial collection and geometry its categories; the delegate maps
-  each token to a bit (up to 64) and writes `"integer hdpbrtlinks"` on shapes and
-  `"integer hdpbrtlightlink"` / `"hdpbrtshadowlink"` on lights. In volpath (the default
+  each token to a bit (up to 64) and writes `"integer punkraylinks"` on shapes and
+  `"integer punkraylightlink"` / `"punkrayshadowlink"` on lights. In volpath (the default
   integrator; other integrators ignore links) a light skips surfaces outside its
   light-link collection, for light samples and for emission reached by BSDF sampling, and
   its shadow rays pass through surfaces outside its shadow-link collection (BSDF-sampled
@@ -158,10 +158,10 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
 - **Motion blur (transforms):** the camera's shutter:open/close (frames relative to the current
   time) become pbrt's `shutteropen`/`shutterclose` and `TransformTimes`. Meshes sample their
   transform, and instancers their transform and instance primvars, over a fixed window of
-  +-1 frame when they sync (`HdPbrt_SampleWindow`); the scene writer resamples them at shutter
+  +-1 frame when they sync (`HdPunkRay_SampleWindow`); the scene writer resamples them at shutter
   open and close (`ActiveTransform StartTime/EndTime`). With `pbrt:xformSamples` N > 2, the
   keys are N evenly spaced shutter times, written as pbrt patch 6's
-  `Attribute "shape" "float hdpbrtmotionxforms" [16*N] "float hdpbrtmotiontimes" [N]` before
+  `Attribute "shape" "float punkraymotionxforms" [16*N] "float punkraymotiontimes" [N]` before
   an `ObjectInstance` (a moving non-instanced mesh becomes a one-instance object; emissive
   ones keep two keys because pbrt can't instance area lights). pbrt's `MotionPrimitive`
   interpolates each segment like an AnimatedTransform, so curved motion follows its curve.
@@ -171,7 +171,7 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   composed matrix would turn an orbit into a straight line. Between grid points, transforms
   are decomposed and slerped. A shutter longer than the +-1 frame window clamps. Lights
   don't move.
-- **Camera motion blur:** the camera sprim is `HdPbrtCamera`, which samples its transform
+- **Camera motion blur:** the camera sprim is `HdPunkRayCamera`, which samples its transform
   like the prims. The render pass turns it into views at shutter open and close
   (C(t)^-1 * C(0) * view, which keeps any extra viewport transform in `view`), and the
   scene gets pbrt's two-key camera: `TransformTimes` first (pbrt reads it when it creates
@@ -196,32 +196,32 @@ Debug: `HDPBRT_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   Resampling at write time matters: re-dirtying the rprims from the render pass when the
   shutter changes worked in hython but never resynced them in Houdini's viewport.
 - **AOVs:** color (pbrt image), depth, primId and instanceId (selection), elementId (-1).
-  Ids: each mesh's Shape gets `"integer hdpbrtprimid" <HdRprim::GetPrimId()>`, each
-  ObjectInstance is preceded by `Attribute "shape" "integer hdpbrtinstanceid" <i>` (i = index
+  Ids: each mesh's Shape gets `"integer punkrayprimid" <HdRprim::GetPrimId()>`, each
+  ObjectInstance is preceded by `Attribute "shape" "integer punkrayinstanceid" <i>` (i = index
   in the flattened instance list, nested instancers outer-major, as Hydra expects). The film
-  (`"bool hdpbrtids" true`, patch 3) keeps the ids of the nearest first hit per pixel and
+  (`"bool punkrayids" true`, patch 3) keeps the ids of the nearest first hit per pixel and
   streams them as display channels `primId`/`instanceId` (float values, exact up to 2^24).
   Alpha: with no dome light (and so no fallback white environment) the film also gets
-  `"bool hdpbrtalpha" true` (patch 4): coverage of first hits, streamed as channel `A`, goes
+  `"bool punkrayalpha" true` (patch 4): coverage of first hits, streamed as channel `A`, goes
   into the color AOV's alpha, so the host's viewport background shows through (pbrt's color
   is premultiplied, escaped rays are black). With an environment, alpha is 1.
   In Houdini the scene graph select tool then selects prims and point instances. Around a
   distant light's origin Houdini's own light guide wins the pick (Karma CPU does the same).
-  Depth is real: pbrt's RGBFilm (patched, `"bool hdpbrtdepth" true`) keeps the nearest
+  Depth is real: pbrt's RGBFilm (patched, `"bool punkraydepth" true`) keeps the nearest
   first-hit camera-space z per pixel and streams it as display channel `Z`; the render pass
   turns it into NDC depth in [0, 1] with the projection matrix. **Houdini's Vulkan viewport
   wants reversed depth (1 = near, 0 = far)**: with standard depth its grid/handles vanish.
-  The Houdini build reverses, Blender doesn't; `HDPBRT_REVERSED_DEPTH=0/1` overrides.
+  The Houdini build reverses, Blender doesn't; `PUNKRAY_REVERSED_DEPTH=0/1` overrides.
 
 ## Layout (~/dev/pbrt_hydra)
 
-- `src/pbrt-v4` pbrt-v4 at 20e41fd (2026-11-15) + branch `hdpbrt` (parent-PID watchdog, RGBFilm depth, id and alpha channels, deformation blur, N-key motion, Decompose reflections, light shaping, light linking, USD light behavior, display buffer fix).
+- `src/pbrt-v4` pbrt-v4 at 20e41fd (2026-11-15) + branch `punkray` (parent-PID watchdog, RGBFilm depth, id and alpha channels, deformation blur, N-key motion, Decompose reflections, light shaping, light linking, USD light behavior, display buffer fix).
 - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`: headers for the Blender build.
   `src/usd-blender-generated/pxr/pxr.h`: pxr.h filled in for Blender's USD
   (internal namespace `pxrBlender_v26_08`, version 2608).
-- `hdPbrt/`: the delegate (git repo, branch main) and `blender/hydra_pbrt` add-on.
+- `Punk Ray/`: the delegate (git repo, branch main) and `blender/hydra_punkray` add-on.
 - `build/pbrt`, `build/hdpbrt-houdini`, `build/hdpbrt-blender`; `install/houdini`,
-  `install/blender` (hdPbrt.so, plugInfo.json, pbrt + imgtool symlinks).
+  `install/blender` (hdPunkRay.so, plugInfo.json, pbrt + imgtool symlinks).
 - `houdini/dso/usd_plugins/`: what Houdini reads via HOUDINI_PATH (package hpath and rez).
 - `build.sh`: full rebuild. `test/`: scenes, scripts and renders. `logs/`.
 
@@ -247,11 +247,11 @@ Gotchas:
 
 - Houdini's viewport (HdxTaskController, Houdini VK) draws NOTHING from a delegate that
   doesn't offer a `depth` AOV, even though the color buffer is filled (fixed 2026-11-22; hython
-  FrameRecorder tests don't catch this). `HDPBRT_DEBUG=1` prints the AOV bindings per execute.
-- Replace `install/houdini/hdPbrt.so` with cp to a temp name + mv while Houdini is running
+  FrameRecorder tests don't catch this). `PUNKRAY_DEBUG=1` prints the AOV bindings per execute.
+- Replace `install/houdini/hdPunkRay.so` with cp to a temp name + mv while Houdini is running
   (`ninja install` would overwrite the mapped file in place).
 
-## GPU build (pbrt-hip)
+## GPU build (punkray-hip)
 
 `GPU=1 scripts/build.sh`, or by hand (`build/pbrt-hip` here):
 
@@ -265,20 +265,20 @@ systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pb
 - HIPRT 3.2 is built in its own checkout first (`src/hiprt`, CMake/Ninja into `build/hiprt`,
   `BITCODE`/`BAKE_KERNEL` off). pbrt compiles HIPRT's device library for `GPU_TARGETS` and
   device-links it; at run time libhiprt compiles its BVH-build kernels from that checkout
-  (`HIPRT_PATH`, set by pbrt) and caches them (`HDPBRT_HIPRT_CACHE`, `~/.cache/hdpbrt/hiprt`;
+  (`HIPRT_PATH`, set by pbrt) and caches them (`PUNKRAY_HIPRT_CACHE`, `~/.cache/punkray/hiprt`;
   ~10 s once per builder). HIPRT 3.2.0's `BAKE_KERNEL` leaves out `hiprt_types.h`: don't use it.
-- `pbrt-hip --gpu` renders on the GPU; `--gpu-hybrid` traces rays on the CPU (debugging);
-  `--bvh-quality fast|balanced|quality`; `HDPBRT_HIPRT=0` uses pbrt's own BVH on the GPU.
+- `punkray-hip --gpu` renders on the GPU; `--gpu-hybrid` traces rays on the CPU (debugging);
+  `--bvh-quality fast|balanced|quality`; `PUNKRAY_HIPRT=0` uses pbrt's own BVH on the GPU.
 - Checks: `pbrt_test --test-filter GPUBackend*` (kernels, atomics) and
-  `tests/gpu/compare_backends.py --ref wavefront --test gpu --pbrt build/pbrt-dev/pbrt
-  --pbrt-test build/pbrt-hip/pbrt-hip --aovs --aov-tol 0.002 --depth-tol 1e-3`.
+  `tests/gpu/compare_backends.py --ref wavefront --test gpu --pbrt build/pbrt-dev/punkray
+  --pbrt-test build/pbrt-hip/punkray-hip --aovs --aov-tol 0.002 --depth-tol 1e-3`.
 - Time to first pixel (1 spp, gfx1151): 1.3-2.1 s vs 0.8-1.3 s on the CPU (HIP start-up).
 - Render times, 256 spp, wall (2026-11-29; Strix Halo: 16-core CPU, Radeon 8060S iGPU with 20 CUs;
   GPUPLAN H5). The GPU beats CPU wavefront 2-8x and about ties volpath, the fastest CPU path;
   subsurface is slower on the GPU (the walk keeps a few rays alive for ~320 wavefront passes, each
   launching every stage kernel: launch overhead), glass 3x volpath.
 
-| scene | volpath | CPU wavefront | GPU (pbrt-hip) |
+| scene | volpath | CPU wavefront | GPU (punkray-hip) |
 |---|---|---|---|
 | test_scene | 14.1 s | 57.8 s | 14.7 s |
 | volume_scene | 15.2 s | 121.7 s | 22.1 s |
@@ -295,19 +295,19 @@ systemd-run --user --scope -p MemoryMax=64G -p MemorySwapMax=0 ninja -C build/pb
 pbrt links OpenImageDenoise 2.5.1 (Apache-2.0) when it finds it: `PBRT_OIDN_PATH`, by default
 the prebuilt release unpacked next to the pbrt checkout (`src/oidn-2.5.1.x86_64.linux` here;
 `scripts/build.sh` downloads it and checks its sha256; `OIDN=0` skips it). Film parameters:
-`"bool hdpbrtdenoise"` (the delegate writes it for `pbrt:denoise`) denoises the image when it's
-written; `"bool hdpbrtdenoiseaux"` only records the guides (weighted mean first-hit albedo in the
+`"bool punkraydenoise"` (the delegate writes it for `pbrt:denoise`) denoises the image when it's
+written; `"bool punkraydenoiseaux"` only records the guides (weighted mean first-hit albedo in the
 film's color space, camera-space shading normal; escaped camera rays: clamped background color,
-normal 0). `HDPBRT_OIDN_DEVICE=cpu|hip|default` picks OIDN's device (falls back to the CPU).
+normal 0). `PUNKRAY_OIDN_DEVICE=cpu|hip|default` picks OIDN's device (falls back to the CPU).
 OIDN 2.5.1's HIP device supports gfx1151: 640x400 in 0.018 s (CPU device 0.040 s). With
-`HDPBRT_DUMP_AOVS`, pbrt also writes `<image>.albedo.pfm`, `.normal.pfm` and (denoising)
+`PUNKRAY_DUMP_AOVS`, pbrt also writes `<image>.albedo.pfm`, `.normal.pfm` and (denoising)
 `.noisy.pfm`. test_scene at 4 spp: relative MSE against 1024 spp 0.204 -> 0.0052 (39x), mean
 within 0.1%; refraction through glass is blurred (first-hit guides).
 
 ## Gaussian splats (GPUPLAN L5)
 
 `UsdVolParticleField3DGaussianSplat` (Hydra prim type `particleField`, schema in Houdini's USD
-26.05) becomes pbrt's `"hdpbrtgaussians"` shape: the delegate writes positions, orientations,
+26.05) becomes pbrt's `"punkraygaussians"` shape: the delegate writes positions, orientations,
 scales (standard deviations), opacities and SH coefficients (float or half) to a binary file in
 the render's temp directory (format in pbrt's shapes.cpp). Each splat is a BVH primitive bounded
 by its 3-sigma ellipsoid; a ray stops at the peak response with probability
@@ -328,15 +328,15 @@ inside the silhouette (pbrt slightly brighter). Section 4 collects `gen_splat_sc
 
 pbrt's `realistic` camera reads 4-column lens files (radius thickness nd aperture, mm, scene side
 first, radius 0 = stop) exactly as upstream (same images to float rounding: 1% of pixels move by
-under 2e-4). Files starting with `# hdpbrt-lens 2` add per row `vd=<Abbe>` (Cauchy fit through nd),
+under 2e-4). Files starting with `# punkray-lens 2` add per row `vd=<Abbe>` (Cauchy fit through nd),
 `sellmeier=B1,B2,B3,C1,C2,C3` (C in um^2), `k=<conic>`, `a=A4,A6,...,A16` (even aspheric terms, per
 mm), and lines `# focus <distance m|inf> <row>=<thickness mm> ...` (internal focusing: the gaps are
 interpolated in 1/distance; the film distance is still pbrt's thick-lens focus). Dispersion:
 camera rays trace the hero wavelength and drop the others (more colour noise, real lateral and
 longitudinal colour); exit pupils cover 400-700 nm. Aspheres: Newton iteration on the sag from the
-spherical hit, in double. Camera parameters: `"float hdpbrtfstop"` (stop size for that f-number
-from a paraxial trace; wide open if the lens can't), `"float hdpbrtfocallength"` (warns when the
-lens differs by more than 5%), `"bool hdpbrtnormalizeexposure"` (film centre as bright as a
+spherical hit, in double. Camera parameters: `"float punkrayfstop"` (stop size for that f-number
+from a paraxial trace; wide open if the lens can't), `"float punkrayfocallength"` (warns when the
+lens differs by more than 5%), `"bool punkraynormalizeexposure"` (film centre as bright as a
 pinhole).
 
 `tools/lens/prescription2pbrt.py` (CSV/TSV or Zemax `.zmx` -> `.dat` and `.ext.dat`; paraxial focal
@@ -361,8 +361,8 @@ f/2 / f/8. CPU wavefront = GPU (0.09% on the spot test, otherwise 1e-5).
 
 ## Film simulation (GPUPLAN L7)
 
-pbrt: `"string sensor" "hdpbrtfilm"` with `"float hdpbrtfilmsensitivity" [lambda r g b ...]`
-(linear layer sensitivities) and `"float hdpbrtfilmilluminant"` (CCT; < 4000 K blackbody, else
+pbrt: `"string sensor" "punkrayfilm"` with `"float punkrayfilmsensitivity" [lambda r g b ...]`
+(linear layer sensitivities) and `"float punkrayfilmilluminant"` (CCT; < 4000 K blackbody, else
 daylight): each layer is scaled so the reference illuminant at 1 nit reads 1, so 18% grey at
 the right exposure is 0.18 in every layer; raw layer exposures out (identity matrix),
 wavelengths uniform over the layers' support. The delegate writes these from the stock JSON
@@ -388,8 +388,8 @@ view = filmsim (no spatial effects) within 0.0007 mean (OCIO 2.5, config validat
 film line, +1 stop = 2.000x. Section 4 collects `gen_film_scene` (tests/film/make_film_scene.py).
 Real stocks (Jens 2026-11-29: spektrafilm data from a local download, not shipped):
 `tools/filmsim/import_spektrafilm.py` converts its 28 profiles (Vision3 50D/250D/200T/500T, 2383,
-2393, Portra, Ektar, Ektachrome, Fuji, ...) into a directory outside hdPbrt (`../film-stocks`;
-`HDPBRT_FILM_DIR`). Conventions: log exposure 0 = 0.184 grey (mid_grey_log_exposure =
+2393, Portra, Ektar, Ektachrome, Fuji, ...) into a directory outside Punk Ray (`../film-stocks`;
+`PUNKRAY_FILM_DIR`). Conventions: log exposure 0 = 0.184 grey (mid_grey_log_exposure =
 log10(0.18/0.184)), density curves above D-min, illuminants T -> CIE A, D5x -> CIE daylight
 (pbrt's formula, CIE tables from pbrt in tools/filmsim/cie_data.py), print lamp TH-KG3 from its
 KG3 data. Printing follows spektrafilm's colour enlarger: dichroic C/M/Y filters (its analytic
@@ -398,7 +398,7 @@ yellow solved so mid grey projects neutral (spektrafilm's table is for its fulle
 with couplers; used as the start), plus a printer UV filter edge (`--printer-uv-cut`, 410 nm,
 an assumption: without it violet/UV, which 2383's layers see and real printers block, halves
 the blue printing contrast and greys go 18-100% off). Vision3 -> 2383 greys: mid < 0.2% chroma,
--1..+3 stops <= 6.7%, -2/-3 stops (0.4-2% of white) 12-21% (test_filmsim.py with HDPBRT_FILM_DIR).
+-1..+3 stops <= 6.7%, -2/-3 stops (0.4-2% of white) 12-21% (test_filmsim.py with PUNKRAY_FILM_DIR).
 Not done: spektrafilm's coupler/interlayer develop model (GPL code: would be a reimplementation),
 MTF/grain/halation from data (defaults), EXR metadata from the delegate (Hydra AOVs carry
 none; pass --stock), importance sampling of wavelengths by sensitivity, scan path (ADX/Cineon),
@@ -407,8 +407,8 @@ B&W and infrared (Aerochrome) stocks, gate weave/flicker.
 ## Camera sensors (GPUPLAN L8)
 
 pbrt's named sensors (`canon_eos_5d_mkii` and 16 more, Wētā PhysLight curves) and
-`"string sensor" "hdpbrttable"` + `"string hdpbrtsensorfile"` (CSV `wavelength_nm,r,g,b`, `#`
-comments, `# exposure_k: <DN per unit>` multiplies the output): `"bool hdpbrtrawsensor"` writes
+`"string sensor" "punkraytable"` + `"string punkraysensorfile"` (CSV `wavelength_nm,r,g,b`, `#`
+comments, `# exposure_k: <DN per unit>` multiplies the output): `"bool punkrayrawsensor"` writes
 camera-native RGB (default on for tables, off for named sensors, which otherwise get pbrt's
 XYZ fit). Raw, band and film sensors sample wavelengths from a tabulated pdf: the channel curves
 each normalized to unit area, summed (90%) plus uniform (10%); for Vision3 500T this cuts the
@@ -457,20 +457,20 @@ with it):
       build/pbrt-sycl/pbrt_test --test-filter 'GPUBackend*'
 
 GPU image textures are filtered in software on every backend (S3, pbrt's MIPMap in managed
-memory); `HDPBRT_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects.
+memory); `PUNKRAY_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects.
 
 ## Tests (test/)
 
 - `tests/typhoon/run_usdlux.sh`: Typhoon's usdlux regression suite (328 frames of every
   light type, intensity, exposure, color temperature, normalize, shaping, IES and visible
-  geometry) rendered with hdPbrt and compared with Typhoon's reference images. See CLAUDE.md
+  geometry) rendered with Punk Ray and compared with Typhoon's reference images. See CLAUDE.md
   for the Typhoon setup.
-- `hython tests/hydra_render.py HdPbrtRendererPlugin out.png tests/motion_scene.usda 1`: the
+- `hython tests/hydra_render.py HdPunkRayRendererPlugin out.png tests/motion_scene.usda 1`: the
   test scene with a moving sphere and point instances and a deforming quad, shutter 0..1,
   rendered at frame 1
   (`docs/images/motion_blur.png`).
 - `hython tests/render_settings.py out.png tests/curved_scene.usda 1 pbrt:xformSamples=9
-  pbrt:geoSamples=9` (with `HDPBRT_KEEP_TMP=1 HDPBRT_TMPDIR=<dir>`): an orbiting ball and a
+  pbrt:geoSamples=9` (with `PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR=<dir>`): an orbiting ball and a
   quad that rises and falls within the shutter. `docs/images/curved_motion.png` shows 2
   samples (chord, no deformation) next to 9 (arc, rise and fall).
 - Live viewport test without touching the user's desktop: `test/viewport/` (vp_test.py,
@@ -486,7 +486,7 @@ memory); `HDPBRT_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects.
   sphere, and the three point instances with `setSelectionPointInstances(True)`. All pass with
   pbrt; the build before patch 3 selects nothing.
 
-- `hython test/hydra_render.py HdPbrtRendererPlugin out.png test/test_scene.usda`
+- `hython test/hydra_render.py HdPunkRayRendererPlugin out.png test/test_scene.usda`
   (UsdAppUtils.FrameRecorder; `make_scene.py` builds the scene: checker texture, glass via
   MaterialX, gold metal, emissive panel, point-instanced cubes, rect + sphere lights,
   lat-long dome with colored quadrants). 640x467 at 256 spp: about 12 s. `t_pkg.png` was

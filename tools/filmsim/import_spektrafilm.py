@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Convert spektrafilm film profiles from a local clone into hdPunkRay's stock schema.
 
     python3 tools/filmsim/import_spektrafilm.py SPEKTRAFILM_CLONE OUTDIR

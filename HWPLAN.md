@@ -31,17 +31,17 @@ With the Radeon in, HIP sees two devices (iGPU and dGPU).
 1. **Build for both targets:** add the card's architecture to `AMDGPU_TARGETS` next to
    `gfx1151` (for example `gfx1100`/`gfx1101` for RDNA3, `gfx1200`/`gfx1201` for RDNA4). HIPRT
    needs the same target (check its bitcode list, `src/hiprt/scripts/bitcodes/common_tools.py`).
-2. **Device selection:** `pbrt-hip --gpu --gpu-device <index>` picks each device; the delegate's
+2. **Device selection:** `punkray-hip --gpu --gpu-device <index>` picks each device; the delegate's
    `pbrt:gpuDevice` (GPUPLAN.md H4.1b; -1 = automatic, prefers a discrete GPU) picks the dGPU by
    default and either one when set.
 3. **H3 acceptance on the dGPU:** every collected scene passes section 4, CPU wavefront against
-   `pbrt-hip --gpu` on the dGPU, including motion blur, instancing, curves, SSS and media. This
+   `punkray-hip --gpu` on the dGPU, including motion blur, instancing, curves, SSS and media. This
    completes the GPUPLAN.md H3 milestone (the iGPU half is done there).
 4. **H4 on the dGPU:** the live-viewport test in GPU mode with the dGPU selected.
 5. **L2 data (if L2 is done):** dGPU render times with managed memory against L2's explicit
    upload. Correctness: section 4 with managed memory off.
    L2 is done (2026-11-29): run section 4 with `--gpu-memory device` (HIP_BUILD pointing at a directory
-   whose `pbrt-hip` is `exec <build>/pbrt-hip --gpu-memory device "$@"`, plus a `pbrt_test` link) and time managed / host / device on the scenes in GPUPLAN's L2 row;
+   whose `punkray-hip` is `exec <build>/punkray-hip --gpu-memory device "$@"`, plus a `pbrt_test` link) and time managed / host / device on the scenes in GPUPLAN's L2 row;
    `auto` picks device on a discrete card, so also check that an unflagged run says "GPU scene arena"
    under `--log-level verbose`.
 6. Store results in `tests/gpu/out/amd-dgpu/`.
@@ -70,10 +70,10 @@ CUDA/OptiX stays frozen until this card is in.
 2. **Toolchain:** the CUDA toolkit (user-level install) and the OptiX SDK. The OptiX download
    needs an NVIDIA developer login: Jens downloads it.
 3. **Unfreeze:** make the CUDA build compile with the H1 backend layer (`gpu/backend_cuda.cpp`)
-   and every hdPbrt patch.
+   and every Punk Ray patch.
 4. **OptiX motion blur** to match GPUPLAN.md H3.6 (transform motion with N keys, deformation
    blur as custom primitives), which upstream OptiX never had.
-5. **Acceptance:** section 4 against CPU wavefront, and the hdPbrt-specific hit data of
+5. **Acceptance:** section 4 against CPU wavefront, and the Punk Ray-specific hit data of
    GPUPLAN.md H3.7b.
 6. **L2 data (if L2 is done):** as in A.5.
 7. Store results in `tests/gpu/out/nvidia/`.

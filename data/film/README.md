@@ -1,19 +1,19 @@
 # Film stocks (GPUPLAN L7)
 
 One JSON file per stock. The delegate finds a stock by name (camera `pbrt:filmStock`) in
-`$HDPBRT_FILM_DIR` and in `data/film` next to the plugin; `tools/filmsim` takes paths.
+`$PUNKRAY_FILM_DIR` and in `data/film` next to the plugin; `tools/filmsim` takes paths.
 
 Only **synthetic** stocks are here (`tools/filmsim/make_synthetic_stock.py`): smooth analytic
 curves for developing and testing the pipeline, not real films.
 
 Real stocks come from spektrafilm (formerly agx-emulsion; code GPL-3.0, profiles CC BY-SA 4.0),
-used from a local download and never shipped with hdPbrt:
+used from a local download and never shipped with Punk Ray:
 
     git clone --depth 1 https://github.com/andreavolpato/spektrafilm.git ../src/dl-spektrafilm
     python3 tools/filmsim/import_spektrafilm.py ../src/dl-spektrafilm ../film-stocks
-    export HDPBRT_FILM_DIR=$PWD/../film-stocks     # delegate (pbrt:filmStock kodak_vision3_250d)
+    export PUNKRAY_FILM_DIR=$PWD/../film-stocks     # delegate (pbrt:filmStock kodak_vision3_250d)
 
-The importer refuses output paths inside hdPbrt, copies spektrafilm's licence and writes a
+The importer refuses output paths inside Punk Ray, copies spektrafilm's licence and writes a
 CHANGELOG, as the profiles' licence asks for derived copies. Print stocks carry spektrafilm's
 enlarger (TH-KG3 lamp from its filter data, dichroic C/M/Y filters, its neutral-filter table).
 

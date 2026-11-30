@@ -1,3 +1,5 @@
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 # hython tools/make_houdini_ds.py
 # Writes houdini/soho/parameters/HdPunkRayRendererPlugin_{Viewport,Global}.ds from
 # SETTINGS below (keep it in step with HdPunkRayRenderDelegate::_Init). Houdini
@@ -10,7 +12,7 @@
 #   _Light.ds, _Camera.ds: a pbrt tab on light and camera LOPs ("pbrt:..."
 #                 attributes on those prims, read by HdPunkRayLight / HdPunkRayCamera);
 #   _Geometry.ds: a pbrt tab on the Render Geometry Settings LOP (primvars).
-# Houdini has no such file for materials: see scripts/python/hdpbrt_houdini.py.
+# Houdini has no such file for materials: see scripts/python/punkray_houdini.py.
 # Parm names are the setting names encoded with hou.text.encodeParm.
 import os
 import hou

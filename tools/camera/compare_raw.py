@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Camera raw check (GPUPLAN L8.4): ColorChecker patches rendered by pbrt with a
 camera sensor in raw mode, against a reference, one exposure constant fitted.
 
@@ -74,9 +76,9 @@ def scene(args, spectra, out_pfm, path):
                                                                     if T in ('5000', '6500') else
                                                                     '"blackbody L" [%s]' % T)
     if args.sensor_file:
-        sens = '"string sensor" "hdpbrttable" "string hdpbrtsensorfile" "%s"' % os.path.abspath(args.sensor_file)
+        sens = '"string sensor" "punkraytable" "string punkraysensorfile" "%s"' % os.path.abspath(args.sensor_file)
     else:
-        sens = '"string sensor" "%s" "bool hdpbrtrawsensor" true' % args.sensor
+        sens = '"string sensor" "%s" "bool punkrayrawsensor" true' % args.sensor
     lines = ['Film "rgb" "string filename" "%s" "integer xresolution" 600 "integer yresolution" 400 %s'
              % (out_pfm, sens),
              'Sampler "zsobol" "integer pixelsamples" 256', 'Integrator "volpath" "integer maxdepth" 1',

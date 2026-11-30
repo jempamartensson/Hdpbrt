@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 //
 // UsdLux lights -> pbrt-v4 lights. Area lights (sphere, rect, disk, cylinder)
@@ -158,7 +159,7 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
             e << " \"spectrum " << name << "\" "
               << _BandSpectrum(_Get<float>(sd, id, TfToken("pbrt:wavelength"), 850.f),
                                _Get<float>(sd, id, TfToken("pbrt:bandwidth"), 40.f))
-              << " \"bool hdpbrtpowernormalize\" true \"float scale\" " << v[0];
+              << " \"bool punkraypowernormalize\" true \"float scale\" " << v[0];
         else if (blackbodyLight)
             e << " \"blackbody " << name << "\" "
               << _Get<float>(sd, id, HdLightTokens->colorTemperature, 6500.f)
@@ -212,7 +213,7 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
     }
     std::ostringstream lk;
     // Light linking (pbrt patch 9): the light-/shadow-link collections, as
-    // bits the geometry's "hdpbrtlinks" refer to. Empty: the default (all).
+    // bits the geometry's "punkraylinks" refer to. Empty: the default (all).
     {
         auto collection = [&](TfToken const &t) {
             VtValue v = sd->GetLightParamValue(id, t);
@@ -227,9 +228,9 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
         const int lb = _delegate->LinkBit(collection(HdTokens->lightLink));
         const int sb = _delegate->LinkBit(collection(HdTokens->shadowLink));
         if (lb >= 0)
-            lk << " \"integer hdpbrtlightlink\" " << lb;
+            lk << " \"integer punkraylightlink\" " << lb;
         if (sb >= 0)
-            lk << " \"integer hdpbrtshadowlink\" " << sb;
+            lk << " \"integer punkrayshadowlink\" " << sb;
     }
     const std::string links = lk.str();
     const std::string shaping = sh.str() + links;
@@ -265,11 +266,11 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
                << (emissionColorSpace.empty()
                        ? std::string()
                        : " \"string colorspace\" " + HdPunkRay_Quote(emissionColorSpace))
-               << " \"float scale\" " << s << " \"rgb hdpbrttint\" " << HdPunkRay_Rgb(color);
+               << " \"float scale\" " << s << " \"rgb punkraytint\" " << HdPunkRay_Rgb(color);
         else
             os << emit("L", color * s);
         if (!cameraVisible)
-            os << " \"bool hdpbrtcamera\" false";
+            os << " \"bool punkraycamera\" false";
         // The cylinder is written rotated (pbrt's runs along z, USD's along x):
         // map its light frame back to USD's for the shaping.
         if (_type == HdPrimTypeTokens->cylinderLight && !sh.str().empty())
@@ -294,7 +295,7 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
         }
         os << emit("L", Ld);
         if (angle > 0)
-            os << " \"float hdpbrtangle\" " << angle;
+            os << " \"float punkrayangle\" " << angle;
         os << links << "\nAttributeEnd\n";
     } else if (_type == HdPrimTypeTokens->sphereLight) {
         float r = _Get<float>(sd, id, HdLightTokens->radius, 0.5f);

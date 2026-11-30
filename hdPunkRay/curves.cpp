@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // BasisCurves -> pbrt "curve" shapes (one per curve). bspline and cubic
 // bezier map directly; catmullRom and linear curves are converted to bezier

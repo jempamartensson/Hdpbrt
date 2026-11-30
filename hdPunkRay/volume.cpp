@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // Volumes: OpenVDB fields become a pbrt "nanovdb" medium inside an interface
 // box. The density (and temperature) grids are converted to NanoVDB by the
@@ -179,7 +180,7 @@ void HdPunkRayVolume::Write(std::ostream &os, HdRenderIndex &index, TfTokenVecto
     const float tempScale =
         _delegate->GetSetting<float>(HdPunkRaySettingsTokens->volumeTemperatureScale, 0.f);
 
-    const std::string name = "hdpbrt_vol_" + std::to_string(ctx.volumeCounter++);
+    const std::string name = "punkray_vol_" + std::to_string(ctx.volumeCounter++);
     const GfVec3d lo = _bbox.GetMin(), hi = _bbox.GetMax();
     char box[512];
     // Outward-facing box: pbrt picks the medium a ray enters from the normal.

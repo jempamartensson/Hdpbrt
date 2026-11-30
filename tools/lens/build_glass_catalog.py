@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 # Build tools/lens/glass.json (GPUPLAN L6.1): Sellmeier coefficients, nd and vd
 # of SCHOTT, OHARA and HOYA optical glasses from the refractiveindex.info
 # database (public domain, CC0 1.0; its glass data come from the makers'

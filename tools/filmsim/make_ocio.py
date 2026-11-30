@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
+# Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
+# SPDX-License-Identifier: Apache-2.0
 """Viewport film looks as an OCIO v2 config (GPUPLAN L7.4).
 
     python3 tools/filmsim/make_ocio.py outdir [--pair NEG.json PRINT.json]... [--stock REV.json]...
                                              [--exposure STOPS]
 
 Writes outdir/punkray-film.ocio and one .cube per look. The scene-linear input
-is the raw layer exposure that pbrt writes with the hdpbrtfilm sensor (colour
+is the raw layer exposure that pbrt writes with the punkrayfilm sensor (colour
 space "film layers"); each view "Film / <stock>" runs curves -> dyes -> print
 -> projection (tools/filmsim, no grain, halation or MTF: those are spatial and
 only in the post pass) and shows the result on an sRGB display. Point OCIO at
@@ -73,7 +75,7 @@ def main():
            '  - !<ColorSpace>\n'
            '    name: film layers\n'
            '    family: Film\n'
-           '    description: raw layer exposures (pbrt hdpbrtfilm sensor; 0.18 = mid grey)\n'
+           '    description: raw layer exposures (pbrt punkrayfilm sensor; 0.18 = mid grey)\n'
            '    isdata: false\n' + ''.join(spaces) + disp_spaces)
     with open(os.path.join(args.outdir, 'punkray-film.ocio'), 'w') as f:
         f.write(cfg)

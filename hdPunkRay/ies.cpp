@@ -1,3 +1,4 @@
+// Copyright 2026 Jens Mårtensson. Part of Punk Ray (HdPunkRay).
 // SPDX-License-Identifier: Apache-2.0
 // IES profiles for USD light shaping (shaping:ies:*). The file is parsed with
 // Cycles' parser (third_party/cycles_ies); evaluation follows the

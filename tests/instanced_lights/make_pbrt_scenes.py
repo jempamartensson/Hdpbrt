@@ -6,7 +6,7 @@
 #                         quads pre-transformed
 #   moving2 / s00..s15    an instance under ActiveTransform / the average of 16
 #                         static renders at evenly spaced times
-#   movingN / n00..n15    the same with hdPunkRay's N-key "hdpbrtmotionxforms"
+#   movingN / n00..n15    the same with hdPunkRay's N-key "punkraymotionxforms"
 #   pvplain / pvinst      a primvar-textured emitter (patch 46) / instanced
 # A floor and a glossy sphere catch the light (light sampling and MIS).
 import os, struct, sys
@@ -87,8 +87,8 @@ write('moving2', PROTO + 'AttributeBegin\nActiveTransform StartTime Transform %s
       'ActiveTransform EndTime Transform %s ActiveTransform All\nObjectInstance "lamp"\n'
       'AttributeEnd\n' % (tx(-1), tx(1)), 512)
 keys = [-1, 0.6, 1]  # at times 0, 0.5, 1
-write('movingN', PROTO + 'AttributeBegin\nAttribute "shape" "float hdpbrtmotionxforms" [%s] '
-      '"float hdpbrtmotiontimes" [0 0.5 1]\nObjectInstance "lamp"\nAttributeEnd\n'
+write('movingN', PROTO + 'AttributeBegin\nAttribute "shape" "float punkraymotionxforms" [%s] '
+      '"float punkraymotiontimes" [0 0.5 1]\nObjectInstance "lamp"\nAttributeEnd\n'
       % ' '.join(tx(x)[1:-1] for x in keys), 512)
 K = 16
 for k in range(K):
@@ -106,10 +106,10 @@ open(os.path.join(out, 'lamp.ply'), 'w').write(
     'element face 2\nproperty list uchar int vertex_indices\nend_header\n'
     '-0.5 1 -0.5\n0.5 1 -0.5\n0.5 1 0.5\n-0.5 1 0.5\n3 0 1 2\n3 0 2 3\n')
 open(os.path.join(out, 'grad.bin'), 'wb').write(struct.pack('12f', 2, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 2))
-TEX = 'Texture "em" "spectrum" "hdpbrtprimvar" "string primvar" "Le" "float default" [0 0 0]\n'
-LAMP = ('AreaLightSource "diffuse" "rgb L" [1 1 1] "string hdpbrtltexture" "em"\n'
+TEX = 'Texture "em" "spectrum" "punkrayprimvar" "string primvar" "Le" "float default" [0 0 0]\n'
+LAMP = ('AreaLightSource "diffuse" "rgb L" [1 1 1] "string punkrayltexture" "em"\n'
         'Material "diffuse" "rgb reflectance" [0 0 0]\n'
-        'Shape "plymesh" "string filename" "lamp.ply" "string hdpbrtprimvars" ["Le" "3" "grad.bin"]\n')
+        'Shape "plymesh" "string filename" "lamp.ply" "string punkrayprimvars" ["Le" "3" "grad.bin"]\n')
 write('pvplain', TEX + 'AttributeBegin\nTranslate 0.5 0.3 0\n' + LAMP + 'AttributeEnd\n')
 write('pvinst', TEX + 'ObjectBegin "plamp"\n' + LAMP + 'ObjectEnd\n'
       'AttributeBegin\nTranslate 0.5 0.3 0\nObjectInstance "plamp"\nAttributeEnd\n')
