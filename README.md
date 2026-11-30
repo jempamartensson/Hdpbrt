@@ -99,7 +99,9 @@ Environment: `PUNKRAY_EXECUTABLE`, `PUNKRAY_TMPDIR`, `PUNKRAY_KEEP_TMP=1`,
 (where the denoiser runs; default: OIDN's choice, a supported GPU first), `PUNKRAY_HIPRT_CACHE` (HIPRT's compiled
 kernels, default `~/.cache/punkray/hiprt`), `PUNKRAY_HIPRT=0` (GPU traversal without HIPRT),
 `PUNKRAY_DEBUG=1` (prints AOV bindings and mesh primvars), `PUNKRAY_REVERSED_DEPTH=0/1`
-(Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build).
+(Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build),
+`PUNKRAY_PERSISTENT=0` (start a new pbrt for every render instead of keeping it between
+camera moves), `PUNKRAY_WARM_SPARE=0` (GPU: don't keep a second pbrt started and waiting).
 
 ## Supported
 
@@ -172,6 +174,30 @@ SOP attribute), Karma's `karma:object:dicingquality` (divides the rate: 2 = twic
 `pbrt:dicingMaxTriangles`; the Render Geometry Settings LOP has them on its pbrt tab.
 Not yet: volume materials other than the Karma pyro shader,
 in-memory Houdini volumes (write VDBs to disk).
+
+## Troubleshooting
+
+**The viewport crashes, freezes or goes black when you move the camera.** Since the 2026-11-30
+update the delegate keeps pbrt running between renders. A change that only moves the camera
+reuses the scene pbrt has already loaded, so the image comes back in about 0.2 s instead of
+over a second. Two crashes in this were found and fixed before it was released, both on the
+first few camera moves:
+
+- *Scenes with spheres (or other analytic shapes) or point instancers*, on any device: pbrt
+  freed the transforms of those shapes after the first render, so the next camera move read
+  freed memory. The GPU faulted on the first move. Scenes made only of meshes weren't
+  affected, which is why the mesh-only tests missed it.
+- *CPU wavefront integrator*, any scene: the third camera move read the previous move's film
+  after it had been freed, and pbrt crashed.
+
+If you see this on a build from before the fix, or a new case of it, set
+`PUNKRAY_PERSISTENT=0` before starting Houdini or Blender. Each render then starts a new pbrt as
+before: slower camera moves, but the crash can't happen. When you report it, say which device
+and integrator you used and whether the scene has spheres, instancers or displacement, and
+include the terminal output.
+
+Displaced meshes are re-diced for the camera, so scenes with them still start a new render on
+every camera move. That's expected: they don't get the faster camera moves.
 
 ## Tests
 
