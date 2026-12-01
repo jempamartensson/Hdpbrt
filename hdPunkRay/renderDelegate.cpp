@@ -140,6 +140,10 @@ HdPunkRayRenderDelegate::HdPunkRayRenderDelegate() : HdRenderDelegate() { _Init(
 HdPunkRayRenderDelegate::HdPunkRayRenderDelegate(HdRenderSettingsMap const &settingsMap)
     : HdRenderDelegate(settingsMap)
 {
+    if (HdPunkRay_HasEnv("DEBUG"))
+        for (auto const &kv : settingsMap)
+            fprintf(stderr, "hdPunkRay: initial setting %s = %s\n", kv.first.GetText(),
+                    TfStringify(kv.second).c_str());
     _Init();
 }
 
@@ -252,6 +256,9 @@ void HdPunkRayRenderDelegate::SetRenderSetting(TfToken const &key, VtValue const
             if (d.key == ns)
                 k = ns;
     }
+    static const bool debug = HdPunkRay_HasEnv("DEBUG");
+    if (debug)
+        fprintf(stderr, "hdPunkRay: setting %s = %s\n", k.GetText(), TfStringify(value).c_str());
     const bool preview = k == HdPunkRaySettingsTokens->materialPreview;
     const bool before = preview && GetSetting<bool>(k, false);
     HdRenderDelegate::SetRenderSetting(k, value);
@@ -976,6 +983,60 @@ bool HdPunkRayRenderDelegate::GetNanoVDB(const std::string &vdb, const std::stri
     return !nvdb->empty();
 }
 
+// GPUPLAN L10: the Camera statement for a texture bake, from the settings the
+// Karma Bake LOP writes on its RenderSettings prim (husk hands them over as
+// render settings); "" when not baking or the bake mesh can't be used.
+std::string HdPunkRayRenderDelegate::_BakeCamera(HdRenderIndex *index) const
+{
+    static const TfToken modeTok("karma:global:bake_mode"), lowTok("karma:global:bake_low"),
+        udimTok("karma:global:bake_udim"), uvTok("karma:global:bake_uv");
+    const std::string mode = GetSetting<std::string>(modeTok, "");
+    if (mode.empty() || !index)
+        return {};
+    if (mode != "single")
+        PUNKRAY_WARN("Texture baking: bake mode \"%s\" isn't supported yet; baking the low "
+                     "res mesh itself (\"single\")", mode.c_str());
+    const std::string low = GetSetting<std::string>(lowTok, "");
+    HdPunkRayGeom const *geom = nullptr;
+    if (SdfPath::IsValidPathString(low)) {
+        const SdfPath lowPath(low);
+        // The prim itself, or the first mesh under it (as Karma's baker looks
+        // for uvs on the children).
+        for (SdfPath const &id : index->GetRprimIds()) {
+            if (!id.HasPrefix(lowPath))
+                continue;
+            auto const *g = dynamic_cast<HdPunkRayGeom const *>(index->GetRprim(id));
+            if (g && !g->BakePly(nullptr).empty()) {
+                geom = g;
+                break;
+            }
+        }
+    }
+    if (!geom) {
+        PUNKRAY_WARN("Texture baking: no mesh at \"%s\" (the bake's Low Res Mesh)", low.c_str());
+        return {};
+    }
+    bool hasUV = false;
+    const std::string ply = geom->BakePly(&hasUV);
+    if (!hasUV) {
+        PUNKRAY_WARN("Texture baking: \"%s\" has no uvs", low.c_str());
+        return {};
+    }
+    const std::string uvName = GetSetting<std::string>(uvTok, "st");
+    if (!uvName.empty() && uvName != "st" && uvName != "uv")
+        PUNKRAY_WARN("Texture baking: UV primvar \"%s\" isn't supported yet; using the mesh's "
+                     "st/uv", uvName.c_str());
+    if (geom->IsInstanced())
+        PUNKRAY_WARN("Texture baking: \"%s\" is instanced; baking the prototype in place",
+                     low.c_str());
+    const int udim = GetSetting<int>(udimTok, 1001);
+    std::ostringstream c;
+    c << "Camera \"punkraybake\" \"string filename\" " << HdPunkRay_Quote(ply)
+      << " \"integer udim\" " << (udim >= 1001 && udim <= 9999 ? udim : 1001)
+      << " \"float meshxform\" " << HdPunkRay_Matrix(geom->WorldXformAt(0.f));
+    return c.str();
+}
+
 bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d &view,
                                        const GfMatrix4d &proj, int width, int height,
                                        TfTokenVector const &renderTags,
@@ -1102,6 +1163,12 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
            << "\nActiveTransform All\n";
     else
         os << "Transform " << HdPunkRay_Matrix(view * flip) << "\n";
+    // GPUPLAN L10: texture baking (the Karma Bake LOP's karma:global:bake_*
+    // settings) replaces the projective camera by pbrt's punkraybake camera
+    // over the bake mesh; the screen window below still sets the dicing.
+    const std::string bakeCamera = _BakeCamera(index);
+    std::ostringstream projectiveUnused;
+    std::ostream &camOs = bakeCamera.empty() ? os : projectiveUnused;
     const bool ortho = std::fabs(proj[3][3] - 1.0) < 1e-6;
     double sx0, sx1, sy0, sy1;
     if (ortho) {
@@ -1109,7 +1176,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         sx1 = (1 - proj[3][0]) / proj[0][0];
         sy0 = (-1 - proj[3][1]) / proj[1][1];
         sy1 = (1 - proj[3][1]) / proj[1][1];
-        os << "Camera \"orthographic\"";
+        camOs << "Camera \"orthographic\"";
     } else {
         sx0 = (-1 + proj[2][0]) / proj[0][0];
         sx1 = (1 + proj[2][0]) / proj[0][0];
@@ -1124,31 +1191,33 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
                      "Camera \"realistic\" \"string lensfile\" %s \"float focusdistance\" %.9g"
                      " \"bool punkraynormalizeexposure\" true",
                      HdPunkRay_Quote(lens.lensFile).c_str(), lens.focusDistance);
-            os << l;
+            camOs << l;
             if (lens.fStop > 0.f) {
                 snprintf(l, sizeof(l), " \"float punkrayfstop\" %.9g", lens.fStop);
-                os << l;
+                camOs << l;
             }
             if (lens.focalLengthMm > 0.f) {
                 snprintf(l, sizeof(l), " \"float punkrayfocallength\" %.9g", lens.focalLengthMm);
-                os << l;
+                camOs << l;
             }
             if (!lens.aperture.empty())
-                os << " \"string aperture\" " << HdPunkRay_Quote(lens.aperture);
+                camOs << " \"string aperture\" " << HdPunkRay_Quote(lens.aperture);
         } else
-        os << "Camera \"perspective\" \"float fov\" 90";
+        camOs << "Camera \"perspective\" \"float fov\" 90";
         if (lens.lensFile.empty() && lens.lensRadius > 0.f && lens.focusDistance > 0.f) {
             char l[128];
             snprintf(l, sizeof(l), " \"float lensradius\" %.9g \"float focaldistance\" %.9g",
                      lens.lensRadius, lens.focusDistance);
-            os << l;
+            camOs << l;
         }
     }
     char sw[256];
     snprintf(sw, sizeof(sw), " \"float screenwindow\" [%.9g %.9g %.9g %.9g]", sx0, sx1, sy0,
              sy1);
     if (lens.lensFile.empty() || ortho)  // a real lens frames by its own optics
-        os << sw;
+        camOs << sw;
+    if (!bakeCamera.empty())
+        os << bakeCamera;
     // Motion blur: pbrt samples ray times over the camera shutter, and the
     // prims' animated transforms span the same interval (TransformTimes).
     if (shutter[0] < shutter[1]) {

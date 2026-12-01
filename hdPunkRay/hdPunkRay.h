@@ -411,6 +411,12 @@ public:
     virtual void Write(std::ostream &os, HdRenderIndex &index, TfTokenVector const &renderTags,
                        HdPunkRayWriteContext &ctx) const;
 
+    // GPUPLAN L10 (texture baking): the object-space PLY a bake camera reads
+    // (meshes; "" for prims that can't be baked) and whether it has uvs.
+    virtual std::string BakePly(bool *hasUV) const { return {}; }
+    GfMatrix4d WorldXformAt(float t) const;
+    bool IsInstanced() const { return _instanced; }
+
 protected:
     virtual HdRprim const &_Prim() const = 0;
     // pbrt Shape lines in object space ("" for nothing); extra goes on every
@@ -492,6 +498,9 @@ protected:
     std::string _PrimvarFile(std::string const &name, int width) const override;
     HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override { return bits; }
     void _InitRepr(TfToken const &reprToken, HdDirtyBits *dirtyBits) override {}
+
+public:
+    std::string BakePly(bool *hasUV) const override;
 
 private:
     void _WritePly(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits);
@@ -892,6 +901,7 @@ public:
     void SetShutter(GfVec2f s) { _shutter = s; }
 
 private:
+    std::string _BakeCamera(HdRenderIndex *index) const;  // GPUPLAN L10
     void _Init();
     std::string _PbrtExecutable() const;
 

@@ -441,6 +441,12 @@ std::vector<float> HdPunkRay_ShutterTimes(GfVec2f shutter, int n)
     return t;
 }
 
+GfMatrix4d HdPunkRayGeom::WorldXformAt(float t) const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    return HdPunkRay_XformAt(_xform, t);
+}
+
 void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                        TfTokenVector const &renderTags, HdPunkRayWriteContext &ctx) const
 {

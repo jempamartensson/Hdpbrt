@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (75 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (76 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -431,6 +431,16 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    without a MediumInterface has none inside). Wavefront/GPU: a stack per pixel sample
    (`punkrayNest`, allocated only when `PunkRayNestInScene()`), reset with each camera ray.
    Shadow rays are blocked by nested dielectrics as by any dielectric.
+76. Texture baking camera (GPUPLAN L10): `Camera "punkraybake"` (`PunkRayBakeCamera`, a fifth
+   Camera type): `"string filename"` (PLY with uvs, object space), `"float meshxform"` [16] (world
+   from object, Transform-statement layout), `"integer udim"` (tile; film pixels = its texels,
+   row 0 = v top), `"float bias"` (default 1e-4 x the mesh's diagonal). Texel -> triangle map at
+   creation (centre coverage, small triangles claim their centroid's texel); each sample finds
+   its triangle in the 3x3 texels around (outside all: clamped to the nearest, so uv borders
+   aren't darkened), and the ray starts at P + bias N pointing along -N, so every integrator
+   (volpath, wavefront, GPU), AOV and LPE gives the surface's outgoing radiance along its normal.
+   Texels with no triangle near get no ray (coverage 0). Differentials: CameraBase's finite ones
+   (a texel's footprint).
 
 ## Done in the 2026-11-22 session
 
@@ -913,6 +923,21 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `tools/vdb2nvdb.cpp` -> `punkray_vdb2nvdb` next to pbrt (Houdini flavor, needs
   `-DPBRT_SOURCE`; Blender's install links to it). The interface box must face outward.
   Test: `tests/volume_scene.usda` (uses Houdini's sample cloud.vdb from /opt/hfs22.0.508).
+- Texture baking (GPUPLAN L10, 2026-12-01, pbrt patch 76): the delegate reads the Karma Bake
+  LOP's own settings (husk passes every RenderSettings attribute in the initial settings map;
+  `PUNKRAY_DEBUG` prints them): `karma:global:bake_mode` (only `single` so far), `bake_low` (the
+  mesh, or the first mesh rprim under it), `bake_udim`, `bake_uv` (st/uv only so far).
+  `_BakeCamera` (renderDelegate.cpp) writes `Camera "punkraybake"` over the mesh's own PLY
+  (`HdPunkRayGeom::BakePly`, `WorldXformAt`) instead of the projective camera (its screen window
+  still sets dicing). Karma's bake outputs are render vars we already have: beauty `C.*[LO]`,
+  diffuse LPEs, N/P. Karma's bake LOP makes one RenderSettings prim per UDIM tile. Tests:
+  `hython tests/bake/bake_single.py` (gradient texture under a white dome reproduced in tiles
+  1001 and 1002) and `tests/bake/bake_sphere.py [--karma]` (Lambert under a distant light, N, the
+  diffuse LPE; with --karma vs Karma's own bake: C 0.995, N 0.0012, same layout), both
+  `--mode cpu|cpu-wf|gpu`. Karma reads raw textures as Rec.709 (as noted under ACEScg), so a
+  textured bake differs from Karma by that conversion. Side finding: with
+  `pbrt:workingSpace lin_rec709`, husk's EXR came out as if converted ACEScg -> Rec.709 (pbrt's
+  PFM was right); not looked into.
 - Curves as tubes (GPUPLAN L14 A, 2026-12-01, delegate only): `pbrt:curveTessellate` (or a
   displacing material) makes `HdPunkRayBasisCurves` write one PLY tube mesh instead of pbrt
   `curve` shapes. `HdPunkRayGeom::Write` calls the virtual `_PrepareWrite(displaced)` first (it sets

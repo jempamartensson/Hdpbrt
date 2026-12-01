@@ -172,6 +172,11 @@ differently, and deforming displaced meshes are motion blurred. Dicing can be se
 constant primvars `pbrt:dicingRate` (pixels, overrides the render setting; `pbrt_dicingRate` as a
 SOP attribute), Karma's `karma:object:dicingquality` (divides the rate: 2 = twice as fine) and
 `pbrt:dicingMaxTriangles`; the Render Geometry Settings LOP has them on its pbrt tab.
+Texture baking: Houdini's Karma Bake LOP works with Punk Ray (render its settings with husk
+`-R HdPunkRayRendererPlugin`): the low res mesh's outgoing light, lighting-only (diffuse) passes
+and normals/positions are baked into its uv space, one image per UDIM tile, on the CPU or GPU.
+So far the "single" mode (baking the mesh itself); high-to-low tracing, occlusion and the
+other utility maps come next.
 Curves can be rendered as real tube meshes (`pbrt:curveTessellate`, on the Render Geometry
 Settings LOP's pbrt tab; `pbrt:curveSides` / `pbrt:curveSteps` set the tessellation): round tubes,
 or flat strips for curves with normals, with true thickness and self-shadowing up close. Curves

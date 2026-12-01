@@ -150,6 +150,15 @@ bool HdPunkRay_WritePlyFile(const std::string &path, const std::string &comment,
     return fclose(f) == 0;
 }
 
+// GPUPLAN L10: the bake camera reads the mesh's own PLY (refined, object space).
+std::string HdPunkRayMesh::BakePly(bool *hasUV) const
+{
+    std::lock_guard<std::mutex> lock(_mutex);
+    if (hasUV)
+        *hasUV = _hasUV;
+    return _plyPath;
+}
+
 // Points at time t from samples (linear between neighbors; nearest when the
 // sizes differ).
 static VtVec3fArray _PointsAt(const HdTimeSampleArray<VtVec3fArray, 4> &sa, float t)
