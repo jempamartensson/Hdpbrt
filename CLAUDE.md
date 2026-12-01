@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (76 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (77 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -440,7 +440,19 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    aren't darkened), and the ray starts at P + bias N pointing along -N, so every integrator
    (volpath, wavefront, GPU), AOV and LPE gives the surface's outgoing radiance along its normal.
    Texels with no triangle near get no ray (coverage 0). Differentials: CameraBase's finite ones
-   (a texel's footprint).
+   (a texel's footprint). (Patch 77 replaced the clamp by exact coverage.)
+77. Bake utility maps (GPUPLAN L10.2): film AOV `punkray:occlusion` (Karma's "Oc": the
+   cosine-weighted unoccluded fraction around the shading normal at the first hit; film
+   `"integer punkrayocsamples"` (16), `"float punkrayocmaxdist"` (< 0 unlimited), `"float
+   punkrayocbias"` (1e-3, along the normal on top of pbrt's offset); `PunkRayOcclusion` in
+   `punkraybake.h`, hashed Hammersley directions). Volpath/path fill
+   `VisibleSurface::punkrayOcclusion` at the first hit; wavefront keeps a
+   `PunkRayOcclusionState` per pixel sample (only when asked; rebind declines if that changes),
+   recorded in surfscatter at depth 0 and traced by `CPUAggregate::PunkRayOcclusion` after each
+   material evaluation (CPU, HIP, HIPRT; other aggregates leave it 0). `punkraybake` camera:
+   each texel lists the triangles overlapping it (2D separating axes, CSR `texelStart`/
+   `texelTris`); a sample inside none gets no ray, so coverage is the uv layout's (Karma's Af)
+   and values at partly covered texels are premultiplied (Karma's padding un-premultiplies).
 
 ## Done in the 2026-11-22 session
 
@@ -923,7 +935,7 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `tools/vdb2nvdb.cpp` -> `punkray_vdb2nvdb` next to pbrt (Houdini flavor, needs
   `-DPBRT_SOURCE`; Blender's install links to it). The interface box must face outward.
   Test: `tests/volume_scene.usda` (uses Houdini's sample cloud.vdb from /opt/hfs22.0.508).
-- Texture baking (GPUPLAN L10, 2026-12-01, pbrt patch 76): the delegate reads the Karma Bake
+- Texture baking (GPUPLAN L10, 2026-12-01, pbrt patches 76-77): the delegate reads the Karma Bake
   LOP's own settings (husk passes every RenderSettings attribute in the initial settings map;
   `PUNKRAY_DEBUG` prints them): `karma:global:bake_mode` (only `single` so far), `bake_low` (the
   mesh, or the first mesh rprim under it), `bake_udim`, `bake_uv` (st/uv only so far).
@@ -935,7 +947,22 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   1001 and 1002) and `tests/bake/bake_sphere.py [--karma]` (Lambert under a distant light, N, the
   diffuse LPE; with --karma vs Karma's own bake: C 0.995, N 0.0012, same layout), both
   `--mode cpu|cpu-wf|gpu`. Karma reads raw textures as Rec.709 (as noted under ACEScg), so a
-  textured bake differs from Karma by that conversion. Side finding: with
+  textured bake differs from Karma by that conversion.
+  L10.2 (utility maps): bakes write `PixelFilter "box"` radius 0.5 (each texel its own uv area,
+  as Karma) and always stream coverage. Render vars: `Oc` (pbrt patch 77's occlusion, settings
+  `bake_oc_samples/maxdist/raybias`; scalar maps fill a color buffer's RGB), `Af` (coverage),
+  `__bake_P` (P). A render without a beauty var renders too (the LOP makes one product per
+  var). Karma's image filters (`karma:global:imagefilter` JSON) are applied in the render pass
+  to every image before it's written (`bake.cpp`, `HdPunkRay_ApplyBakeFilters`): `shift`
+  (swizzle, scale, offset, on un-premultiplied values: the 0..1 normal ranges, green up,
+  world-space swizzles) and `uv_enlarger` diffusefill (partly covered texels un-premultiplied,
+  empty ones filled by pull-push over the whole image; Karma's own fill fades past
+  `borderpixels`, ours stays full strength), filters with `runlast` after the others. Karma's
+  Oc reads higher than the analytic value close to a contact (its sphere tessellation?),
+  ours matches it. Test: `hython tests/bake/bake_utility.py [--mode ...] [--karma]` (scenes
+  made by the karmatexturebaker LOP itself). Not yet: Nt and the other tangent-space maps
+  (MikkTSpace frames, with high-to-low in L10.3; Punk Ray translates no normal maps, so a
+  single-mode Nt would be flat), Cv/Th/Cu/Eg/Rn, shader exports (`export_*`), denoise filter. Side finding: with
   `pbrt:workingSpace lin_rec709`, husk's EXR came out as if converted ACEScg -> Rec.709 (pbrt's
   PFM was right); not looked into.
 - Curves as tubes (GPUPLAN L14 A, 2026-12-01, delegate only): `pbrt:curveTessellate` (or a

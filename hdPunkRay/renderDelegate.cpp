@@ -1088,6 +1088,11 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         lightText = ls.str();
     }
 
+    // GPUPLAN L10: texture baking (the Karma Bake LOP's karma:global:bake_*
+    // settings) replaces the projective camera by pbrt's punkraybake camera
+    // over the bake mesh (written below; the screen window still sets dicing).
+    const std::string bakeCamera = _BakeCamera(index);
+
     std::ostringstream os;
     os.imbue(std::locale::classic());
     os << "# pbrt-v4 scene written by hdPunkRay\n";
@@ -1118,7 +1123,9 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             os << buf;
         }
     }
-    if (!hasEnvironment)
+    // A bake's coverage is its texels' share covered by the uv layout
+    // (Karma's "Af"; the camera rays all hit the mesh), whatever the lights.
+    if (!hasEnvironment || !bakeCamera.empty())
         os << " \"bool punkrayalpha\" true";
     // GPUPLAN L3: OpenImageDenoise on the finished image (albedo and normal
     // guides from the first hit); the viewport shows it once pbrt is done.
@@ -1130,11 +1137,27 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         for (const std::string &a : aovs)
             os << " " << HdPunkRay_Quote(a);
         os << " ]";
+        // GPUPLAN L10.2: occlusion rays as the Karma Bake LOP sets them.
+        if (std::find(aovs.begin(), aovs.end(), "punkray:occlusion") != aovs.end()) {
+            static const TfToken samplesTok("karma:global:bake_oc_samples"),
+                maxDistTok("karma:global:bake_oc_maxdist"), biasTok("karma:global:bake_oc_raybias");
+            char oc[160];
+            snprintf(oc, sizeof(oc),
+                     " \"integer punkrayocsamples\" %d \"float punkrayocmaxdist\" %.9g"
+                     " \"float punkrayocbias\" %.9g",
+                     std::max(1, GetSetting<int>(samplesTok, 16)),
+                     GetSetting<float>(maxDistTok, -1.f),
+                     std::max(0.f, GetSetting<float>(biasTok, 1e-3f)));
+            os << oc;
+        }
     }
     os << "\n";
     os << "Sampler " << HdPunkRay_Quote(GetSetting<std::string>(HdPunkRaySettingsTokens->sampler,
                                                              "zsobol"))
        << " \"integer pixelsamples\" " << GetSpp() << "\n";
+    // GPUPLAN L10.2: a bake's texel is its own uv area (Karma: a 1-texel box).
+    if (!bakeCamera.empty())
+        os << "PixelFilter \"box\" \"float xradius\" 0.5 \"float yradius\" 0.5\n";
     os << "Integrator "
        << HdPunkRay_Quote(GetSetting<std::string>(HdPunkRaySettingsTokens->integrator, "volpath"))
        << " \"integer maxdepth\" "
@@ -1163,10 +1186,6 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
            << "\nActiveTransform All\n";
     else
         os << "Transform " << HdPunkRay_Matrix(view * flip) << "\n";
-    // GPUPLAN L10: texture baking (the Karma Bake LOP's karma:global:bake_*
-    // settings) replaces the projective camera by pbrt's punkraybake camera
-    // over the bake mesh; the screen window below still sets the dicing.
-    const std::string bakeCamera = _BakeCamera(index);
     std::ostringstream projectiveUnused;
     std::ostream &camOs = bakeCamera.empty() ? os : projectiveUnused;
     const bool ortho = std::fabs(proj[3][3] - 1.0) < 1e-6;

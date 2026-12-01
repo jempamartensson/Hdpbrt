@@ -13,7 +13,7 @@ Checks per texel (uv -> analytic sphere point):
 With --karma the same settings are baked by Karma CPU too (as the Karma Bake
 LOP writes its vars: LPE beauty, KarmaRenderVarAPI) and compared: same texel
 layout, C within 2% (median), N within 0.01. Checked 2026-12-01: C 0.995,
-N 0.0012 (Karma leaves partial coverage on the u = 0 seam column).
+N 0.0014 (Karma leaves partial coverage on the u = 0 seam column).
 
   hython tests/bake/bake_sphere.py [--mode cpu|cpu-wf|gpu] [--out DIR] [--karma]
 """

@@ -65,8 +65,11 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 // the render var's sourceName.
 // Lpe: light-path AOVs (GPUPLAN L15.3), pbrt names punkray:<category>[Direct|
 // Indirect], from the raw name or a common light path expression.
+// GPUPLAN L10.2, texture baking (Karma Bake LOP names): Occlusion ("Oc",
+// pbrt's punkray:occlusion), Coverage ("Af", the film's alpha); "__bake_P" is P.
 enum class _AovKind {
-    Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Lpe, Other
+    Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Lpe, Occlusion,
+    Coverage, Other
 };
 
 static const char *const _diagAovs[] = {"punkray:pathDepth", "punkray:nan",
@@ -134,6 +137,7 @@ static const char *_PbrtAov(_AovKind k, HdRenderPassAovBinding const &b, int *n)
     case _AovKind::Ng: return "Ng";
     case _AovKind::Albedo: return "albedo";
     case _AovKind::UV: *n = 2; return "uv";
+    case _AovKind::Occlusion: *n = 1; return "punkray:occlusion";
     case _AovKind::Diag: {
         *n = 1;
         const std::string source = _AovSetting(b, "sourceName");
@@ -189,8 +193,12 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
     if (source == "C" || source == "Ci" || source == "color" || source == "beauty" ||
         source == HdAovTokens->color.GetString())
         return _AovKind::Color;
-    if (source == "P")
+    if (source == "P" || source == "__bake_P")
         return _AovKind::P;
+    if (source == "Oc" || source == "punkray:occlusion")
+        return _AovKind::Occlusion;
+    if (source == "Af")
+        return _AovKind::Coverage;
     if (source == "N")
         return _AovKind::N;
     if (source == "Ng")
@@ -212,6 +220,25 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
     if (source == HdAovTokens->instanceId.GetString())
         return _AovKind::InstanceId;
     return _AovKind::Other;
+}
+
+// GPUPLAN L10.2: the name a bake's image filters know a render var by
+// (driver:parameters:aov:name, else the binding's name).
+static std::string _BakeVarName(HdRenderPassAovBinding const &b)
+{
+    std::string n = _AovSetting(b, "driver:parameters:aov:name");
+    return n.empty() ? b.aovName.GetString() : n;
+}
+
+// The image filters of a texture bake (Karma's karma:global:imagefilter), or
+// "" when not baking.
+std::string HdPunkRayRenderPass::_BakeFilters() const
+{
+    static const TfToken modeTok("karma:global:bake_mode"),
+        filterTok("karma:global:imagefilter");
+    if (_delegate->GetSetting<std::string>(modeTok, "").empty())
+        return {};
+    return _delegate->GetSetting<std::string>(filterTok, "");
 }
 
 void HdPunkRayRenderPass::_ToNdcDepth(std::vector<float> *zs, GfMatrix4d const &proj)
@@ -241,6 +268,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
 
     // Find the color AOV.
     HdPunkRayRenderBuffer *color = nullptr, *depth = nullptr;
+    std::string colorVar;
     // GPUPLAN L15.1: buffers filled from pbrt's AOVs (and camera depth), with
     // the value where nothing was hit for camera depth.
     struct AovOut {
@@ -249,6 +277,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         float noHit;
         std::string name;  // pbrt's AOV
         int n;
+        std::string var;  // the render var (bake filters name these)
     };
     std::vector<AovOut> aovOuts;
     std::vector<std::string> aovNames;
@@ -286,7 +315,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         const _AovKind kind = _ClassifyAov(b);
         int nComp = 0;
         if (const char *name = _PbrtAov(kind, b, &nComp)) {
-            aovOuts.push_back({pb, kind, 0.f, name, nComp});
+            aovOuts.push_back({pb, kind, 0.f, name, nComp, _BakeVarName(b)});
             if (std::find(aovNames.begin(), aovNames.end(), name) == aovNames.end())
                 aovNames.push_back(name);
             continue;
@@ -295,11 +324,17 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             float noHit = std::numeric_limits<float>::infinity();
             if (b.clearValue.IsHolding<float>())
                 noHit = b.clearValue.UncheckedGet<float>();
-            aovOuts.push_back({pb, kind, noHit, std::string(), 1});
+            aovOuts.push_back({pb, kind, noHit, std::string(), 1, _BakeVarName(b)});
             continue;
         }
-        if (kind == _AovKind::Color && !color)
+        if (kind == _AovKind::Coverage) {
+            aovOuts.push_back({pb, kind, 0.f, std::string(), 1, _BakeVarName(b)});
+            continue;
+        }
+        if (kind == _AovKind::Color && !color) {
             color = pb;
+            colorVar = _BakeVarName(b);
+        }
         else if (kind == _AovKind::Depth && !depth &&
                  HdGetComponentCount(pb->GetFormat()) == 1 &&
                  HdGetComponentFormat(pb->GetFormat()) == HdFormatFloat32) {
@@ -345,7 +380,10 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             pb->SetConverged(true);
         }
     }
-    if (!color) {
+    // Render vars without a beauty (a Karma bake's utility maps, one product
+    // each) still render; the first one sets the size.
+    HdPunkRayRenderBuffer *ref = color ? color : aovOuts.empty() ? nullptr : aovOuts[0].pb;
+    if (!ref) {
         _converged = true;
         return;
     }
@@ -355,7 +393,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     if (framing.IsValid())
         dw = framing.dataWindow;
     else
-        dw = GfRect2i(GfVec2i(0), int(color->GetWidth()), int(color->GetHeight()));
+        dw = GfRect2i(GfVec2i(0), int(ref->GetWidth()), int(ref->GetHeight()));
     const int w = dw.GetWidth(), h = dw.GetHeight();
 
     const GfMatrix4d view = state->GetWorldToViewMatrix();
@@ -470,7 +508,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         _renderTags = renderTags;
         _aovNames = aovNames;
         _changeTime = _Now();
-        color->SetConverged(false);
+        ref->SetConverged(false);
     }
     // Debounce: while the camera is moving every frame, don't restart pbrt
     // more often than every 100 ms.
@@ -500,40 +538,82 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             // Coverage is only sent when the scene has no visible environment;
             // pbrt's color is then already premultiplied (escaped rays are black).
             const bool hasAlpha = _alpha.size() == size_t(iw) * ih;
-            color->WriteRGB(_image.data(), iw, ih, dw.GetMinX(), dw.GetMinY(),
-                            hasAlpha ? _alpha.data() : nullptr);
+            const size_t np = size_t(iw) * ih;
             // GPUPLAN L15.1: render vars from pbrt's AOVs, and camera depth
-            // (before the viewport's depth turns _depth into NDC).
-            if (!aovOuts.empty()) {
-                if (!_aovNames.empty())
-                    session.SnapshotAovs(&_aovData);
-                const size_t np = size_t(iw) * ih;
-                for (const AovOut &o : aovOuts) {
-                    int n = 1;
-                    if (o.kind == _AovKind::CamDepth) {
-                        if (_depth.size() != np)
-                            continue;
-                        _aovScratch.resize(np);
-                        for (size_t i = 0; i < np; ++i)
-                            _aovScratch[i] = std::isfinite(_depth[i]) ? _depth[i] : o.noHit;
-                    } else {
-                        const std::string &name = o.name;
-                        n = o.n;
-                        _aovScratch.assign(np * n, 0.f);
-                        bool have = true;
-                        for (int c = 0; c < n && have; ++c) {
-                            auto it = _aovData.find(name + "." + std::to_string(c));
-                            have = it != _aovData.end() && it->second.size() == np;
-                            if (have)
-                                for (size_t i = 0; i < np; ++i)
-                                    _aovScratch[i * n + c] = it->second[i];
-                        }
-                        if (!have)
-                            continue;
+            // (before the viewport's depth turns _depth into NDC). Gathered
+            // first: a texture bake's image filters (GPUPLAN L10.2, Karma's
+            // padding and range shifts) work on all of them.
+            std::vector<std::vector<float>> outData(aovOuts.size());
+            std::vector<int> outN(aovOuts.size(), 0);
+            if (!aovOuts.empty() && !_aovNames.empty())
+                session.SnapshotAovs(&_aovData);
+            for (size_t j = 0; j < aovOuts.size(); ++j) {
+                const AovOut &o = aovOuts[j];
+                std::vector<float> &d = outData[j];
+                int n = 1;
+                if (o.kind == _AovKind::CamDepth) {
+                    if (_depth.size() != np)
+                        continue;
+                    d.resize(np);
+                    for (size_t i = 0; i < np; ++i)
+                        d[i] = std::isfinite(_depth[i]) ? _depth[i] : o.noHit;
+                } else if (o.kind == _AovKind::Coverage) {
+                    d.assign(np, 1.f);
+                    if (hasAlpha)
+                        d = _alpha;
+                } else {
+                    const std::string &name = o.name;
+                    n = o.n;
+                    d.assign(np * n, 0.f);
+                    bool have = true;
+                    for (int c = 0; c < n && have; ++c) {
+                        auto it = _aovData.find(name + "." + std::to_string(c));
+                        have = it != _aovData.end() && it->second.size() == np;
+                        if (have)
+                            for (size_t i = 0; i < np; ++i)
+                                d[i * n + c] = it->second[i];
                     }
-                    o.pb->WriteChannels(_aovScratch.data(), n, iw, ih, dw.GetMinX(),
-                                        dw.GetMinY());
+                    if (!have) {
+                        d.clear();
+                        continue;
+                    }
                 }
+                outN[j] = n;
+            }
+            std::vector<float> rgb = _image;
+            const std::string filters = _BakeFilters();
+            if (!filters.empty()) {
+                std::vector<HdPunkRayBakeImage> images;
+                images.push_back({colorVar, &rgb, 3, false});
+                for (size_t j = 0; j < aovOuts.size(); ++j)
+                    if (outN[j] > 0 && aovOuts[j].kind != _AovKind::CamDepth)
+                        images.push_back({aovOuts[j].var, &outData[j], outN[j],
+                                          aovOuts[j].kind == _AovKind::Coverage});
+                HdPunkRay_ApplyBakeFilters(filters, iw, ih,
+                                           hasAlpha ? _alpha : std::vector<float>(), images);
+            }
+            if (color)
+                color->WriteRGB(rgb.data(), iw, ih, dw.GetMinX(), dw.GetMinY(),
+                                hasAlpha ? _alpha.data() : nullptr);
+            for (size_t j = 0; j < aovOuts.size(); ++j) {
+                const AovOut &o = aovOuts[j];
+                int n = outN[j];
+                if (n == 0)
+                    continue;
+                std::vector<float> *d = &outData[j];
+                // A scalar map (occlusion, coverage) fills a color buffer's RGB.
+                const int comps = int(HdGetComponentCount(o.pb->GetFormat()));
+                if (n == 1 && comps > 1 &&
+                    (o.kind == _AovKind::Occlusion || o.kind == _AovKind::Coverage)) {
+                    const int m = std::min(comps, 3);
+                    _aovScratch.resize(np * m);
+                    for (size_t i = 0; i < np; ++i)
+                        for (int c = 0; c < m; ++c)
+                            _aovScratch[i * m + c] = (*d)[i];
+                    d = &_aovScratch;
+                    n = m;
+                }
+                o.pb->WriteChannels(d->data(), n, iw, ih, dw.GetMinX(), dw.GetMinY());
             }
             if (depth && _depth.size() == size_t(iw) * ih) {
                 if (debug) {
@@ -566,7 +646,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     }
 
     _converged = !_pending && (!_started || session.IsFinished());
-    color->SetConverged(_converged);
+    if (color)
+        color->SetConverged(_converged);
     for (const AovOut &o : aovOuts)
         o.pb->SetConverged(_converged);
 }

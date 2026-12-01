@@ -28,6 +28,7 @@ add_library(hdPunkRay SHARED
   hdPunkRay/renderBuffer.cpp
   hdPunkRay/renderDelegate.cpp
   hdPunkRay/renderPass.cpp
+  hdPunkRay/bake.cpp
   hdPunkRay/rendererPlugin.cpp
   hdPunkRay/geom.cpp
   hdPunkRay/mesh.cpp

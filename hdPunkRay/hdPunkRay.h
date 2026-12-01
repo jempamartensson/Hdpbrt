@@ -366,6 +366,19 @@ bool HdPunkRay_FetchPrimvar(HdSceneDelegate *sd, SdfPath const &id, std::string 
 bool HdPunkRay_WritePlyFile(const std::string &path, const std::string &comment,
                             const std::vector<GfVec3f> &p, const std::vector<GfVec3f> &n,
                             const std::vector<GfVec2f> &uv, const std::vector<int32_t> &indices);
+// GPUPLAN L10.2 (bake.cpp): Karma's bake image filters
+// (karma:global:imagefilter JSON: shift, uv_enlarger) applied to a bake's
+// images, w x h texels, n floats each; coverage is the texels' alpha. True
+// when a filter changed something.
+struct HdPunkRayBakeImage {
+    std::string name;  // the render var's name (Karma's filters list these)
+    std::vector<float> *data;
+    int n;
+    bool isCoverage = false;  // the coverage image itself: left as it is
+};
+bool HdPunkRay_ApplyBakeFilters(std::string const &json, int w, int h,
+                                std::vector<float> const &coverage,
+                                std::vector<HdPunkRayBakeImage> &images);
 // pbrt shape parameters for per-shape primvars (pbrt patch 44): `count`
 // values (x width) of each primvar in `values`, named by `names`.
 std::string HdPunkRay_ShapePrimvarParams(std::vector<std::pair<std::string, int>> const &names,
@@ -804,6 +817,7 @@ private:
     std::map<std::string, std::vector<float>> _aovData;
     std::vector<float> _aovScratch;
     static void _ToNdcDepth(std::vector<float> *zs, GfMatrix4d const &proj);
+    std::string _BakeFilters() const;  // GPUPLAN L10.2
     bool _converged = false;
     bool _started = false;
     bool _pending = false;

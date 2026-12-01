@@ -174,8 +174,9 @@ SOP attribute), Karma's `karma:object:dicingquality` (divides the rate: 2 = twic
 `pbrt:dicingMaxTriangles`; the Render Geometry Settings LOP has them on its pbrt tab.
 Texture baking: Houdini's Karma Bake LOP works with Punk Ray (render its settings with husk
 `-R HdPunkRayRendererPlugin`): the low res mesh's outgoing light, lighting-only (diffuse) passes
-and normals/positions are baked into its uv space, one image per UDIM tile, on the CPU or GPU.
-So far the "single" mode (baking the mesh itself); high-to-low tracing, occlusion and the
+normals/positions, ambient occlusion and coverage are baked into its uv space, one image per
+UDIM tile, on the CPU or GPU, with the LOP's edge padding and normal-map ranges. So far the
+"single" mode (baking the mesh itself); high-to-low tracing, tangent-space normals and the
 other utility maps come next.
 Curves can be rendered as real tube meshes (`pbrt:curveTessellate`, on the Render Geometry
 Settings LOP's pbrt tab; `pbrt:curveSides` / `pbrt:curveSteps` set the tessellation): round tubes,
