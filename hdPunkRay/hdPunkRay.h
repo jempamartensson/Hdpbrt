@@ -454,6 +454,8 @@ protected:
     // pbrt:dicingMaxTriangles), < 0: none (the render settings).
     float _dicingRate = -1.f, _dicingQuality = -1.f;
     int _dicingMaxTriangles = -1;
+    // GPUPLAN L13: nested-dielectric priority (Karma's: 0 = highest), -1 = unset.
+    int _dielectricPriority = -1;
     mutable bool _warnedNoUV = false;  // displacement without uvs
     bool _instanced = false;
     VtArray<TfToken> _categories;

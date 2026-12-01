@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (74 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (75 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -416,6 +416,21 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    when asked; rebind declines if that changes) and files shadow-ray light after
    TraceShadowRays as `L - accounted`, so the aggregates are unchanged (splats add directly).
    Buckets sum to the beauty. pbrt's own BSSRDF and other integrators don't fill them.
+75. Nested dielectrics (GPUPLAN L13, `punkraynest.h`): shape parameter `"integer
+   punkraydielectricpriority"` (Karma's: 0 = highest) -> `punkrayNest` = id << 8 | priority on
+   GeometricPrimitive and SurfaceInteraction (id = `punkrayprimid`, so a prim written as several
+   shapes stays one object). If any shape has one, DielectricMaterial shapes without one get 0
+   (Karma's default); otherwise nothing changes. A path keeps a `PunkRayNestStack` (4 entries: id,
+   priority, IOR at lambda[0], interior medium; plus the medium outside the first one). A hit on
+   an object that doesn't win the overlap (lower priority than the stack's best on entry; not the
+   best on exit; ties: the latest entered wins) is a false interface: passed without a vertex,
+   depth or sample (volpath: SkipIntersection, at most 64 in a row; wavefront: pushed at the same
+   depth from intersect.h or media.cpp). Real hits refract by eta / the far side's eta
+   (`MaterialEvalContext::punkrayEtaOuter`, `DielectricMaterial::GetBxDF`); transmission pushes
+   or pops the object, and the path's medium becomes the winning entry's interior (a shape
+   without a MediumInterface has none inside). Wavefront/GPU: a stack per pixel sample
+   (`punkrayNest`, allocated only when `PunkRayNestInScene()`), reset with each camera ray.
+   Shadow rays are blocked by nested dielectrics as by any dielectric.
 
 ## Done in the 2026-11-22 session
 

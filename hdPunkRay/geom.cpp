@@ -27,7 +27,10 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens, (displayColor)(displayOpacity)
                          ((pbrtDicingRateSop, "pbrt_dicingRate"))
                          ((pbrtDicingMaxTriangles, "pbrt:dicingMaxTriangles"))
                          ((pbrtDicingMaxTrianglesSop, "pbrt_dicingMaxTriangles"))
-                         ((karmaDicingQuality, "karma:object:dicingquality")));
+                         ((karmaDicingQuality, "karma:object:dicingquality"))
+                         ((karmaDielectricPriority, "karma:object:dielectricpriority"))
+                         ((pbrtDielectricPriority, "pbrt:dielectricPriority"))
+                         ((pbrtDielectricPrioritySop, "pbrt_dielectricPriority")));
 
 namespace {
 
@@ -340,7 +343,13 @@ void HdPunkRayGeom::_SyncDisplayColor(HdSceneDelegate *sd)
     const float diceQuality = scalar({_tokens->karmaDicingQuality});
     const float diceMaxTris =
         scalar({_tokens->pbrtDicingMaxTriangles, _tokens->pbrtDicingMaxTrianglesSop});
+    // GPUPLAN L13: nested dielectrics. Karma's dielectric priority (0 =
+    // highest, up to 16 in its UI), else pbrt:dielectricPriority.
+    const float priority = scalar({_tokens->karmaDielectricPriority,
+                                   _tokens->pbrtDielectricPriority,
+                                   _tokens->pbrtDielectricPrioritySop});
     std::lock_guard<std::mutex> lock(_mutex);
+    _dielectricPriority = priority >= 0 ? (int)std::min(priority + 0.5f, 255.f) : -1;
     _irReflectance = irRefl;
     _reflectanceSpectrum = reflSpec;
     _dicingRate = diceRate;
@@ -571,6 +580,9 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     // (selection). Alpha cut-outs go on the shapes too.
     std::ostringstream extra;
     extra << " \"integer punkrayprimid\" " << prim.GetPrimId();
+    // GPUPLAN L13: nested dielectrics (pbrt patch 75).
+    if (_dielectricPriority >= 0)
+        extra << " \"integer punkraydielectricpriority\" " << _dielectricPriority;
     // Light linking: the collections this prim is in (pbrt patch 9).
     extra << _delegate->LinkParam(_categories);
     float alpha = mat.opacity * _displayOpacity;

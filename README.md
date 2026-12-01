@@ -172,6 +172,15 @@ differently, and deforming displaced meshes are motion blurred. Dicing can be se
 constant primvars `pbrt:dicingRate` (pixels, overrides the render setting; `pbrt_dicingRate` as a
 SOP attribute), Karma's `karma:object:dicingquality` (divides the rate: 2 = twice as fine) and
 `pbrt:dicingMaxTriangles`; the Render Geometry Settings LOP has them on its pbrt tab.
+Nested dielectrics (water in a glass, ice in the water): Karma's Dielectric Priority
+(`karma:object:dielectricpriority`, on the Render Geometry Settings LOP's Karma tab; or
+`pbrt:dielectricPriority`) works as in Karma: 0 is the highest priority, and where closed
+glass/water objects overlap, the one with the highest priority owns the overlap. The surface of
+the other one is skipped there, and the visible interface refracts by the ratio of the two IORs,
+so the water can be modelled to overlap the glass wall instead of matching it exactly. Once any
+object in the scene has a priority, every glass-like (dielectric) object without one counts as
+0; scenes without any behave as before. A water material's interior colour (OpenPBR or
+standard_surface transmission colour with a depth) is the medium inside the water only.
 Not yet: volume materials other than the Karma pyro shader,
 in-memory Houdini volumes (write VDBs to disk).
 

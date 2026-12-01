@@ -140,6 +140,10 @@ GEOMETRY_SETTINGS = [
     ('primvars:pbrt:dicingMaxTriangles', 'Dicing Max Triangles', 'int', 20000000,
      (100000, 100000000), 'Displacement',
      'Triangle budget for each of these displaced meshes; overrides the render setting.'),
+    ('primvars:pbrt:dielectricPriority', 'Dielectric Priority', 'int', 0, (0, 16), 'Shading',
+     'Nested glass and liquids: where closed dielectric objects overlap, the one with the '
+     'highest priority (0 = highest) owns the overlap. Karma\'s Dielectric Priority (Karma tab) '
+     'is read first.'),
 ]
 
 VALUE_TYPE = {'int': 'int', 'float': 'float', 'bool': 'bool', 'string': 'string', 'menu': 'token',
