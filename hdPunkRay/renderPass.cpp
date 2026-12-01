@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <regex>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -62,13 +63,54 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 // depth AOV is NDC).
 // Diag: pbrt's diagnostic AOVs (GPUPLAN L15.2), one channel each, named as
 // the render var's sourceName.
+// Lpe: light-path AOVs (GPUPLAN L15.3), pbrt names punkray:<category>[Direct|
+// Indirect], from the raw name or a common light path expression.
 enum class _AovKind {
-    Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Other
+    Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Lpe, Other
 };
 
 static const char *const _diagAovs[] = {"punkray:pathDepth", "punkray:nan",
                                         "punkray:variance", "punkray:sampleCount",
                                         "punkray:time"};
+
+static const char *const _lpeAovs[] = {
+    "punkray:emission", "punkray:background", "punkray:directEmission",
+    "punkray:diffuse", "punkray:diffuseDirect", "punkray:diffuseIndirect",
+    "punkray:specular", "punkray:specularDirect", "punkray:specularIndirect",
+    "punkray:diffuseTransmission", "punkray:diffuseTransmissionDirect",
+    "punkray:diffuseTransmissionIndirect",
+    "punkray:transmission", "punkray:transmissionDirect", "punkray:transmissionIndirect",
+    "punkray:volume", "punkray:volumeDirect", "punkray:volumeIndirect"};
+
+// The pbrt light-path AOV for an LPE (spaces removed), or nullptr. Punk Ray
+// splits paths by their first scattering event only, so these are the
+// expressions it can answer: C<RD>, C<R[GS]>, C<TD>, C<T[GS]>, CV followed by
+// nothing (direct), .+ (indirect) or .* (both), then L or [LO]; CO (emitters
+// seen by the camera), C[LO] (those and the background).
+static const char *_LpeAov(const std::string &e)
+{
+    if (e == "CO" || e == "C<O>")
+        return "punkray:emission";
+    if (e == "C[LO]" || e == "C[OL]" || e == "CL")
+        return "punkray:directEmission";
+    static const std::regex re(
+        R"(C(?:<([RT])(D|G|S|\[GS\]|\[SG\])>|(V))(\.\*|\.\+|)(?:L|\[LO\]|\[OL\]))");
+    std::smatch m;
+    if (!std::regex_match(e, m, re))
+        return nullptr;
+    std::string name = "punkray:";
+    if (m[3].matched)
+        name += "volume";
+    else if (m[2] == "D")
+        name += m[1] == "R" ? "diffuse" : "diffuseTransmission";
+    else
+        name += m[1] == "R" ? "specular" : "transmission";
+    name += m[4] == ".+" ? "Indirect" : m[4] == "" ? "Direct" : "";
+    for (const char *a : _lpeAovs)
+        if (name == a)
+            return a;
+    return nullptr;
+}
 
 static std::string _AovSetting(HdRenderPassAovBinding const &b, const char *key)
 {
@@ -98,6 +140,18 @@ static const char *_PbrtAov(_AovKind k, HdRenderPassAovBinding const &b, int *n)
         for (const char *d : _diagAovs)
             if (source == d)
                 return d;
+        break;
+    }
+    case _AovKind::Lpe: {
+        std::string source;
+        for (char c : _AovSetting(b, "sourceName"))
+            if (!isspace((unsigned char)c))
+                source += c;
+        for (const char *a : _lpeAovs)
+            if (source == a)
+                return a;
+        if (const char *a = _LpeAov(source))
+            return a;
         break;
     }
     default: break;
@@ -130,7 +184,7 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
         if (e == "C.*L" || e == "C.*[LO]" || e == "C.*[OL]" || e == "C.*" || e == "CO*L" ||
             e == "C<.*>*L")
             return _AovKind::Color;
-        return _AovKind::Other;
+        return _LpeAov(e) ? _AovKind::Lpe : _AovKind::Other;
     }
     if (source == "C" || source == "Ci" || source == "color" || source == "beauty" ||
         source == HdAovTokens->color.GetString())
@@ -150,6 +204,9 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
     for (const char *d : _diagAovs)
         if (source == d)
             return _AovKind::Diag;
+    for (const char *a : _lpeAovs)
+        if (source == a)
+            return _AovKind::Lpe;
     if (source == HdAovTokens->primId.GetString())
         return _AovKind::PrimId;
     if (source == HdAovTokens->instanceId.GetString())

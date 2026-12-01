@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (73 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (74 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -401,6 +401,21 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    luminance for independent samples; QMC samplers do better, so it is an upper bound),
    `punkray:sampleCount`, `punkray:time` (CPU only, seconds per pixel; wavefront warns).
    Unweighted per-sample statistics over all samples, escaped ones included.
+74. Light-path AOVs (GPUPLAN L15.3): film AOVs `punkray:emission`, `background`,
+   `directEmission` (both), and `diffuse`, `specular`, `diffuseTransmission`, `transmission`,
+   `volume`, each also `...Direct`/`...Indirect` (`AovLpe`, a mask over 12 buckets; filter-weighted
+   RGB, clamped like the beauty). A path is classified at its first scattering vertex: reflection
+   or transmission (by the sampled direction's hemisphere), split per wavelength by the diffuse
+   lobes' share of f (`BxDF::PunkRayDiffuseF`: all-diffuse BxDFs give f, others 0,
+   `PunkRayLayeredBxDF` its base diffuse and subsurface entry/exit; sheen counts as specular),
+   or a medium scatter (volume). Light reaching that vertex directly is direct; a subsurface
+   walk's exit counts as the entry (Cycles). Camera rays: emission (emitters, medium
+   emission, splats) or background (escaped). Volpath fills `VisibleSurface::punkrayLpe`
+   (light sampling at the first vertex classified by the light's direction; `SampleLd`
+   optional outputs); wavefront keeps a `PunkRayLpeState` per pixel sample (allocated only
+   when asked; rebind declines if that changes) and files shadow-ray light after
+   TraceShadowRays as `L - accounted`, so the aggregates are unchanged (splats add directly).
+   Buckets sum to the beauty. pbrt's own BSSRDF and other integrators don't fill them.
 
 ## Done in the 2026-11-22 session
 
@@ -539,7 +554,12 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   part per var. Render vars with sourceName `punkray:pathDepth|nan|variance|sampleCount|time`
   pass through to pbrt (L15.2). Test: `hython tests/diagnostics/aovs.py [--mode
   cpu|cpu-wf|gpu]` (unit sphere: values against the analytic ones; the variance AOV against
-  the measured spread of the beauty on the dome, independent sampler).
+  the measured spread of the beauty on the dome, independent sampler). Light-path AOVs
+  (L15.3, `_LpeAov`): raw `punkray:<category>[Direct|Indirect]` names or LPEs `C<RD>`,
+  `C<R[GS]>` (also RG/RS), `C<TD>`, `C<T[GS]>`, `CV` + nothing/`.+`/`.*` + `L`/`[LO]`; `CO`
+  (emission), `C[LO]`/`CL` (emission + background). Other LPEs are reported. Test:
+  `hython tests/diagnostics/lpe_aovs.py [--mode ...]` (buckets sum to the beauty, direct +
+  indirect = combined, per-material zeros).
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

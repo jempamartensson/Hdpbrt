@@ -38,13 +38,14 @@ VARS = {'C': ('color4f', 'C', 'raw'),
         'albedo': ('color3f', 'albedo', 'raw'),
         'uv': ('float2', 'uv', 'raw'),
         'diffuse': ('color3f', 'C<RD>.*L', 'lpe'),
+        'diffuseSpec': ('color3f', 'C<RD><RS>L', 'lpe'),
         'Pz': ('float', 'Pz', 'raw'),
         'pathDepth': ('float', 'punkray:pathDepth', 'raw'),
         'nan': ('float', 'punkray:nan', 'raw'),
         'variance': ('float', 'punkray:variance', 'raw'),
         'sampleCount': ('float', 'punkray:sampleCount', 'raw'),
         'time': ('float', 'punkray:time', 'raw')}
-SUPPORTED = {'C', 'N', 'Ng', 'P', 'albedo', 'uv', 'Pz', 'pathDepth', 'nan', 'variance',
+SUPPORTED = {'C', 'N', 'Ng', 'P', 'albedo', 'uv', 'Pz', 'diffuse', 'pathDepth', 'nan', 'variance',
              'sampleCount', 'time'}
 SPP = 16
 
