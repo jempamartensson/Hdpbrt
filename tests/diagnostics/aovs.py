@@ -191,5 +191,11 @@ if P is not None and depthA is not None:
 
 for f in fails:
     print('FAIL ' + f)
+if fails:
+    # Kept for intermittent failures (GPU diagnostic AOVs all 0, seen twice in
+    # background suite runs, 2026-12-01): the scene, the EXR and husk's log.
+    with open(os.path.join(out, 'husk.log'), 'w') as f:
+        f.write(log)
+    print('output kept in %s' % out)
 print('PASS' if not fails else 'FAIL')
 sys.exit(1 if fails else 0)
