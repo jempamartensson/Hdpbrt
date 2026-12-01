@@ -1,6 +1,8 @@
 {
     "HdPunkRayRendererPlugin": {
         "valid": true,
-        "menulabel": "Punk Ray"
+        "menulabel": "Punk Ray",
+        "husk.verbose_callback": "punkray_stats.py",
+        "husk.verbose_interval": 1.0
     }
 }

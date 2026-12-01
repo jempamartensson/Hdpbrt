@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 #include "session.h"
+#include <algorithm>
 #include <limits>
 
 #include <arpa/inet.h>
@@ -73,7 +74,49 @@ PbrtSession::~PbrtSession()
 
 double PbrtSession::ElapsedSeconds() const
 {
-    return _startTime > 0 ? _Now() - _startTime : 0.0;
+    if (_startTime <= 0)
+        return 0.0;
+    if (_finished.load() && _endTime.load() == 0)
+        _endTime = _Now();
+    const double end = _endTime.load();
+    return (end > 0 ? end : _Now()) - _startTime;
+}
+
+void PbrtSession::_ResetStats()
+{
+    std::lock_guard<std::mutex> lock(_statsMutex);
+    _stats.clear();
+    _endTime = 0;
+    _firstPixel = -1;
+}
+
+std::map<std::string, std::string> PbrtSession::Stats() const
+{
+    std::lock_guard<std::mutex> lock(_statsMutex);
+    return _stats;
+}
+
+bool PbrtSession::Memory(size_t *current, size_t *peak) const
+{
+    std::lock_guard<std::mutex> lock(_statsMutex);
+    const pid_t pid = _pid.load();
+    if (pid > 0) {
+        // VmRSS/VmHWM in kB; a finished process keeps the last values.
+        if (FILE *f = fopen(("/proc/" + std::to_string(pid) + "/status").c_str(), "r")) {
+            char line[256];
+            size_t kb;
+            while (fgets(line, sizeof(line), f)) {
+                if (sscanf(line, "VmRSS: %zu kB", &kb) == 1)
+                    _memCurrent = kb * 1024;
+                else if (sscanf(line, "VmHWM: %zu kB", &kb) == 1)
+                    _memPeak = std::max(_memPeak, kb * 1024);
+            }
+            fclose(f);
+        }
+    }
+    *current = _memCurrent;
+    *peak = _memPeak;
+    return _memPeak > 0;
 }
 
 pid_t PbrtSession::_Spawn(const std::vector<std::string> &args, int stdinFd,
@@ -224,7 +267,8 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     unlink(outputPfm.c_str());
 
     std::string display = "127.0.0.1:" + std::to_string(_port);
-    std::vector<std::string> args = {pbrtExe, "--display-server", display};
+    std::vector<std::string> args = {pbrtExe, "--display-server", display,
+                                     "--display-stats"};
     if (nThreads > 0) {
         args.push_back("--nthreads");
         args.push_back(std::to_string(nThreads));
@@ -257,6 +301,7 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
         lock.lock();
         if (r == "accepted" && _active.pid > 0) {
             _failed = false;
+            _ResetStats();
             _startTime = _Now();
             _pid = _active.pid;
             _finished = false;
@@ -321,6 +366,11 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     }
     _failed = false;
     _finished = false;
+    _ResetStats();
+    {
+        std::lock_guard<std::mutex> sl(_statsMutex);
+        _memCurrent = _memPeak = 0;  // a new process
+    }
     _startTime = _Now();
     _pid = _active.pid;
     // L4 A: the next process starts initializing now.
@@ -512,7 +562,22 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
 {
     const uint8_t *p = msg.data() + 4, *end = msg.data() + msg.size();
     uint8_t type = 0, grab = 0;
-    if (!_Read(p, end, &type) || type != 3 /* UpdateImage */)
+    if (!_Read(p, end, &type))
+        return;
+    if (type == 100) {  // Punk Ray stats (GPUPLAN L11.1): "pid" first
+        std::vector<std::string> f;
+        std::string s;
+        while (_ReadString(p, end, &s))
+            f.push_back(s);
+        if (f.size() < 2 || f[0] != "pid" || (pid_t)atoi(f[1].c_str()) != _pid.load() ||
+            _finished.load())
+            return;
+        std::lock_guard<std::mutex> lock(_statsMutex);
+        for (size_t i = 2; i + 1 < f.size(); i += 2)
+            _stats[f[i]] = f[i + 1];
+        return;
+    }
+    if (type != 3 /* UpdateImage */)
         return;
     std::string title, channel;
     if (!_Read(p, end, &grab) || !_ReadString(p, end, &title) ||
@@ -547,6 +612,8 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
         return;
     if ((size_t)(end - p) < size_t(w) * h * sizeof(float))
         return;
+    if (_firstPixel.load() < 0)
+        _firstPixel = ElapsedSeconds();
     std::lock_guard<std::mutex> lock(_imageMutex);
     if (x < 0 || y < 0 || x + w > _width || y + h > _height)
         return;

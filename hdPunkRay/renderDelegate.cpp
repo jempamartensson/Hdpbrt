@@ -13,6 +13,7 @@
 #include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/tf/pathUtils.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -262,8 +263,58 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
 {
     VtDictionary d;
     d["rendererName"] = std::string("Punk Ray (pbrt-v4 based)");
-    d["totalClockTime"] = _session.ElapsedSeconds();
-    d["percentDone"] = _session.IsFinished() ? 100.0 : 0.0;
+    // GPUPLAN L11.1: stage and progress from pbrt (--display-stats). Flat
+    // keys for Houdini's generic stats panel (HUSD_RENDERSTATS_TOKENS); the
+    // nested Karma-style ones are what UsdRenderers.json's statsdatapaths,
+    // husk's verbose callback and husk.metadata read.
+    const std::map<std::string, std::string> st = _session.Stats();
+    auto stat = [&](const char *k) {
+        auto it = st.find(k);
+        return it == st.end() ? std::string() : it->second;
+    };
+    const bool finished = _session.IsFinished();
+    const double elapsed = _session.ElapsedSeconds();
+    std::string stage = stat("stage");
+    double fraction = 0.0;
+    if (finished) {
+        fraction = 1.0;
+        stage = _session.Failed() ? "Failed" : "Done";
+    } else if (stage == "Rendering" || stage == "Camera change, world kept") {
+        fraction = std::clamp(atof(stat("progress").c_str()), 0.0, 1.0);
+        stage = "Rendering";
+    } else if (stage.empty())
+        stage = "Starting pbrt";
+    d["percentDone"] = 100.0 * fraction;
+    d["fractionDone"] = fraction;
+    d["percent_complete"] = 100.0 * fraction;
+    d["totalClockTime"] = elapsed;
+    d["rendererStage"] = stage;
+    d["render_stage_label"] = stage;
+    VtDictionary times;
+    times["wallclock"] = elapsed;
+    d["system_time"] = times;
+    size_t memNow = 0, memPeak = 0;
+    if (_session.Memory(&memNow, &memPeak)) {
+        d["totalMemory"] = int64_t(memNow);
+        d["peakMemory"] = int64_t(memPeak);
+        VtDictionary mem;
+        mem["current"] = int64_t(memNow);
+        mem["peak"] = int64_t(memPeak);
+        d["system_memory"] = mem;
+    }
+    const double ttfp = _session.TimeToFirstPixel();
+    if (ttfp >= 0)
+        d["time_to_first_pixel"] = ttfp;
+    const int spp = GetSpp();
+    d["pbrt:spp"] = spp;
+    std::string progressNote;
+    if (stage == "Rendering" && fraction > 0 && !finished) {
+        const double eta = elapsed / fraction - elapsed;
+        progressNote = TfStringPrintf("%d/%d spp, %.0f s left",
+                                      int(std::floor(fraction * spp)), spp, eta);
+    } else if (finished && !_session.Failed())
+        progressNote = TfStringPrintf("%d spp in %.1f s", spp, elapsed);
+    d["renderProgressAnnotation"] = progressNote;
     std::string device = _renderDevice;
     if (device == "gpu") {
         if (_gpuName.empty()) {
@@ -280,6 +331,10 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
             device += " (" + _gpuName + ")";
     }
     d["pbrt:device"] = device;
+    std::string note = "Device: " + device;
+    if (ttfp >= 0)
+        note += TfStringPrintf("\nFirst pixel: %.2f s", ttfp);
+    d["renderStatsAnnotation"] = note;
     return d;
 }
 

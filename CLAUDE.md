@@ -368,6 +368,19 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    it after any change to `--serve`, the wavefront integrator or scene building. Freeing the
    builder after the first render makes all three modes segfault on move 1 (checked
    2026-11-30).
+64-66. Punk Ray rename (RENAMEPLAN R1, R4, R5): binaries, `punkray*` scene-format names, notices.
+67. HIPRT cache directory for every BVH build (`InHiprtCacheDir` in gpu/hiprt.cpp), including
+   the warm spare's warm-up: Orochi otherwise writes `./cache` wherever pbrt runs.
+68. GPU memory race: `CUDATrackedMemoryResource::do_deallocate` unregisters before freeing (freed
+   first, the driver could hand the address to another thread's allocation before the erase:
+   "freeing ... not allocated here", frequent under full CPU load).
+69. Render stats to the delegate (GPUPLAN L11.1): `--display-stats` sends key/value pairs as
+   display directive 100 (`PunkRayDisplayStat`/`PunkRayDisplayStage` in util/display.cpp; "pid"
+   first; sent by the display update thread when changed, all again after a connect; off by
+   default, tev doesn't know it). Stages: "Loading scene" (pbrt.cpp), "Building scene"
+   (RenderCPU, PunkRayBuildCPUWorld, PunkRayCreateWavefront), the ProgressReporter's title
+   ("Rendering", with `progress` 0..1 and `progress_elapsed` from its update loop; CPU, wavefront
+   and GPU), "Denoising" (RGBFilm::Denoise). Not with `--quiet` (no ProgressReporter thread).
 
 ## Done in the 2026-11-22 session
 
@@ -468,6 +481,17 @@ divides by pi sin^2); rect light textures flip u; specular-free UsdPreviewSurfac
 workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffuse.
 
 ## Open items and ideas
+
+- Render stats (GPUPLAN L11.1, 2026-12-01): `PbrtSession` keeps pbrt's stats (directive 100,
+  matched by pid), the time to first pixel and the process's RSS/peak (`/proc/<pid>/status`);
+  `GetRenderStats` gives Houdini's generic panel its flat keys (`percentDone`, `fractionDone`,
+  `rendererStage`, `totalClockTime` (stops when done), `totalMemory`, `peakMemory`, the two
+  annotations) plus Karma-style nested ones (`percent_complete`, `system_time.wallclock`,
+  `system_memory.peak`, `render_stage_label`, `time_to_first_pixel`) for husk.
+  `houdini/python3.13libs/punkray_stats.py` is husk's verbose callback (UsdRenderers.json):
+  `-V 1` start/summary lines, `-V 2` stages and progress. Test:
+  `hython tests/diagnostics/render_stats.py` (cpu, cpu-wf, gpu; includes a camera move).
+  This machine's `~/dev/pbrt_hydra/houdini/python3.13libs` links to the install.
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

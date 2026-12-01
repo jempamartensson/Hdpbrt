@@ -8,6 +8,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -62,8 +63,18 @@ public:
     bool Failed() const { return _failed.load(); }
     bool IsRunning() const { return !_finished.load(); }
 
+    // Seconds since the render started; stops when it is seen finished.
     double ElapsedSeconds() const;
     const std::string &LogFile() const { return _logFile; }
+
+    // GPUPLAN L11.1: what pbrt reported with --display-stats for the current
+    // render ("stage", "progress" 0..1, "progress_elapsed", ...).
+    std::map<std::string, std::string> Stats() const;
+    // Seconds from start to the first image tile of this render; < 0 before.
+    double TimeToFirstPixel() const { return _firstPixel.load(); }
+    // The pbrt process's resident memory now and its peak (bytes; the last
+    // values seen once it has exited). False when never measured.
+    bool Memory(size_t *current, size_t *peak) const;
 
 private:
     // A pbrt process: fd is our end of its stdin socket (-1: started with the
@@ -114,7 +125,15 @@ private:
     std::atomic<bool> _failed{false};
     std::string _outputPfm, _logFile;
     double _startTime = 0;
+    mutable std::atomic<double> _endTime{0};
+    std::atomic<double> _firstPixel{-1};
     int _spareCount = 0;
+
+    // GPUPLAN L11.1: stats from pbrt (directive 100), reset per render.
+    mutable std::mutex _statsMutex;
+    std::map<std::string, std::string> _stats;
+    mutable size_t _memCurrent = 0, _memPeak = 0;
+    void _ResetStats();
 
     // Lines the active process wrote on its socket (read by _ServerLoop).
     std::mutex _replyMutex;
