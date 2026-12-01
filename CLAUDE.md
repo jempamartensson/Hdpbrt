@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (72 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (73 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -393,6 +393,14 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    (escaped samples add 0; P/N/Ng in world space via `CameraTransform::WorldFromRender`;
    albedo like the denoiser guide). Streamed as display channels `aov:<name>.<i>` by volpath
    and wavefront (HIP uses the wavefront lambda: one path for CPU, wavefront and GPU).
+73. Diagnostic AOVs (GPUPLAN L15.2): `punkray:pathDepth` (mean scattering vertices, as
+   volpath's depth capped at maxdepth; wavefront writes the SOA field
+   `VisibleSurface::punkrayPathDepth` in surfscatter/media), `punkray:nan` (fraction of NaN/Inf
+   samples: RGBFilm::AddSample now drops them itself, so wavefront no longer poisons the
+   pixel; CPU flags the ones it dropped), `punkray:variance` (variance of the pixel's mean
+   luminance for independent samples; QMC samplers do better, so it is an upper bound),
+   `punkray:sampleCount`, `punkray:time` (CPU only, seconds per pixel; wavefront warns).
+   Unweighted per-sample statistics over all samples, escaped ones included.
 
 ## Done in the 2026-11-22 session
 
@@ -528,8 +536,10 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `P`, `N`, `Ng`, `albedo`, `uv`/`st` (world space). `Pz`/`depth` render vars: camera-space z
   (no hit = the var's clear value); Hydra's own `depth` stays NDC. Other render vars are
   reported as problems; Hydra's picking buffers (no sourceName) aren't. husk writes one EXR
-  part per var. Test: `hython tests/diagnostics/aovs.py [--mode cpu|cpu-wf|gpu]` (unit sphere,
-  values against the analytic ones).
+  part per var. Render vars with sourceName `punkray:pathDepth|nan|variance|sampleCount|time`
+  pass through to pbrt (L15.2). Test: `hython tests/diagnostics/aovs.py [--mode
+  cpu|cpu-wf|gpu]` (unit sphere: values against the analytic ones; the variance AOV against
+  the measured spread of the beauty on the dome, independent sampler).
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

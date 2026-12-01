@@ -60,34 +60,56 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 // First-hit AOVs come from pbrt's film ("string punkrayaovs", world space);
 // CamDepth is pbrt's camera-space z (render vars "Pz"/"depth"; Hydra's own
 // depth AOV is NDC).
-enum class _AovKind { Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Other };
+// Diag: pbrt's diagnostic AOVs (GPUPLAN L15.2), one channel each, named as
+// the render var's sourceName.
+enum class _AovKind {
+    Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Other
+};
+
+static const char *const _diagAovs[] = {"punkray:pathDepth", "punkray:nan",
+                                        "punkray:variance", "punkray:sampleCount",
+                                        "punkray:time"};
+
+static std::string _AovSetting(HdRenderPassAovBinding const &b, const char *key)
+{
+    auto it = b.aovSettings.find(TfToken(key));
+    if (it == b.aovSettings.end())
+        return std::string();
+    if (it->second.IsHolding<TfToken>())
+        return it->second.UncheckedGet<TfToken>().GetString();
+    if (it->second.IsHolding<std::string>())
+        return it->second.UncheckedGet<std::string>();
+    return std::string();
+}
 
 // The pbrt film AOV and its component count, or nullptr.
-static const char *_PbrtAov(_AovKind k, int *n)
+static const char *_PbrtAov(_AovKind k, HdRenderPassAovBinding const &b, int *n)
 {
+    *n = 3;
     switch (k) {
-    case _AovKind::P: *n = 3; return "P";
-    case _AovKind::N: *n = 3; return "N";
-    case _AovKind::Ng: *n = 3; return "Ng";
-    case _AovKind::Albedo: *n = 3; return "albedo";
+    case _AovKind::P: return "P";
+    case _AovKind::N: return "N";
+    case _AovKind::Ng: return "Ng";
+    case _AovKind::Albedo: return "albedo";
     case _AovKind::UV: *n = 2; return "uv";
-    default: *n = 0; return nullptr;
+    case _AovKind::Diag: {
+        *n = 1;
+        const std::string source = _AovSetting(b, "sourceName");
+        for (const char *d : _diagAovs)
+            if (source == d)
+                return d;
+        break;
     }
+    default: break;
+    }
+    *n = 0;
+    return nullptr;
 }
 
 static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
 {
-    auto setting = [&](const char *key) {
-        auto it = b.aovSettings.find(TfToken(key));
-        if (it == b.aovSettings.end())
-            return std::string();
-        if (it->second.IsHolding<TfToken>())
-            return it->second.UncheckedGet<TfToken>().GetString();
-        if (it->second.IsHolding<std::string>())
-            return it->second.UncheckedGet<std::string>();
-        return std::string();
-    };
-    const std::string source = setting("sourceName"), type = setting("sourceType");
+    const std::string source = _AovSetting(b, "sourceName");
+    const std::string type = _AovSetting(b, "sourceType");
     if (source.empty()) {
         if (b.aovName == HdAovTokens->color)
             return _AovKind::Color;
@@ -125,6 +147,9 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
         return _AovKind::UV;
     if (source == "Pz" || source == "depth")
         return _AovKind::CamDepth;
+    for (const char *d : _diagAovs)
+        if (source == d)
+            return _AovKind::Diag;
     if (source == HdAovTokens->primId.GetString())
         return _AovKind::PrimId;
     if (source == HdAovTokens->instanceId.GetString())
@@ -161,7 +186,13 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     HdPunkRayRenderBuffer *color = nullptr, *depth = nullptr;
     // GPUPLAN L15.1: buffers filled from pbrt's AOVs (and camera depth), with
     // the value where nothing was hit for camera depth.
-    struct AovOut { HdPunkRayRenderBuffer *pb; _AovKind kind; float noHit; };
+    struct AovOut {
+        HdPunkRayRenderBuffer *pb;
+        _AovKind kind;
+        float noHit;
+        std::string name;  // pbrt's AOV
+        int n;
+    };
     std::vector<AovOut> aovOuts;
     std::vector<std::string> aovNames;
     HdPunkRayRenderBuffer *primId = nullptr, *instanceId = nullptr;
@@ -197,8 +228,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             continue;
         const _AovKind kind = _ClassifyAov(b);
         int nComp = 0;
-        if (const char *name = _PbrtAov(kind, &nComp)) {
-            aovOuts.push_back({pb, kind, 0.f});
+        if (const char *name = _PbrtAov(kind, b, &nComp)) {
+            aovOuts.push_back({pb, kind, 0.f, name, nComp});
             if (std::find(aovNames.begin(), aovNames.end(), name) == aovNames.end())
                 aovNames.push_back(name);
             continue;
@@ -207,7 +238,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             float noHit = std::numeric_limits<float>::infinity();
             if (b.clearValue.IsHolding<float>())
                 noHit = b.clearValue.UncheckedGet<float>();
-            aovOuts.push_back({pb, kind, noHit});
+            aovOuts.push_back({pb, kind, noHit, std::string(), 1});
             continue;
         }
         if (kind == _AovKind::Color && !color)
@@ -429,7 +460,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                         for (size_t i = 0; i < np; ++i)
                             _aovScratch[i] = std::isfinite(_depth[i]) ? _depth[i] : o.noHit;
                     } else {
-                        const std::string name = _PbrtAov(o.kind, &n);
+                        const std::string &name = o.name;
+                        n = o.n;
                         _aovScratch.assign(np * n, 0.f);
                         bool have = true;
                         for (int c = 0; c < n && have; ++c) {

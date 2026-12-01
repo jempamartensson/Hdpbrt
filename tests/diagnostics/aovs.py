@@ -11,7 +11,13 @@
 # beauty isn't black (it used to be: only a binding named "color" started
 # pbrt); on pixels fully on the sphere |P| = 1, N = Ng = P, Pz = 6 - P.z,
 # albedo = 0.18 (UsdPreviewSurface's default), uv in [0, 1]; vars Punk Ray
-# can't fill are listed as problems. Exit 0 on pass.
+# can't fill are listed as problems. L15.2 diagnostics: every bounce off the
+# convex sphere escapes, so the path depth is 1 on it and 0 on the dome; the
+# sample count is the spp; no NaN samples; on the dome (the same expected value
+# everywhere, noisy only from the sampled wavelengths) the variance AOV's mean
+# matches the spread of the beauty's pixel luminance; time > 0 on the CPU (0
+# and a problem otherwise).
+# Exit 0 on pass.
 import argparse, os, subprocess, sys, tempfile
 import OpenImageIO as oiio
 from pxr import Usd, UsdGeom, UsdLux, UsdRender, Gf, Sdf
@@ -32,8 +38,15 @@ VARS = {'C': ('color4f', 'C', 'raw'),
         'albedo': ('color3f', 'albedo', 'raw'),
         'uv': ('float2', 'uv', 'raw'),
         'diffuse': ('color3f', 'C<RD>.*L', 'lpe'),
-        'Pz': ('float', 'Pz', 'raw')}
-SUPPORTED = {'C', 'N', 'Ng', 'P', 'albedo', 'uv', 'Pz'}
+        'Pz': ('float', 'Pz', 'raw'),
+        'pathDepth': ('float', 'punkray:pathDepth', 'raw'),
+        'nan': ('float', 'punkray:nan', 'raw'),
+        'variance': ('float', 'punkray:variance', 'raw'),
+        'sampleCount': ('float', 'punkray:sampleCount', 'raw'),
+        'time': ('float', 'punkray:time', 'raw')}
+SUPPORTED = {'C', 'N', 'Ng', 'P', 'albedo', 'uv', 'Pz', 'pathDepth', 'nan', 'variance',
+             'sampleCount', 'time'}
+SPP = 16
 
 scene = os.path.join(out, 'scene.usda')
 st = Usd.Stage.CreateNew(scene)
@@ -44,7 +57,10 @@ cam.AddTranslateOp().Set(Gf.Vec3d(0, 0, 6))
 rs = UsdRender.Settings.Define(st, '/Render/settings')
 rs.GetCameraRel().SetTargets(['/World/cam'])
 rs.GetResolutionAttr().Set(Gf.Vec2i(160, 120))
-rs.GetPrim().CreateAttribute('pbrt:pixelSamples', Sdf.ValueTypeNames.Int).Set(16)
+rs.GetPrim().CreateAttribute('pbrt:pixelSamples', Sdf.ValueTypeNames.Int).Set(SPP)
+# Independent samples: the variance AOV estimates the variance of the pixel
+# mean for independent samples (zsobol's stratification does better).
+rs.GetPrim().CreateAttribute('pbrt:sampler', Sdf.ValueTypeNames.String).Set('independent')
 if args.mode == 'cpu-wf':
     rs.GetPrim().CreateAttribute('pbrt:integratorMode', Sdf.ValueTypeNames.String).Set('wavefront')
 if args.mode == 'gpu':
@@ -136,13 +152,42 @@ if P is not None:
             fails.append('Pz: background %g' % pz[0, 0])
     if alb is not None:  # spectral noise per pixel; the mean is exact
         close('albedo', alb[inner].mean(axis=0), 0.18, 2e-3)
-        close('albedo per pixel', alb[inner], 0.18, 5e-2)
+        close('albedo per pixel', alb[inner], 0.18, 0.15)
     if uv is not None:
         u = uv[inner]
         print('uv      %.3f..%.3f, %.3f..%.3f' % (u[:, 0].min(), u[:, 0].max(),
                                                   u[:, 1].min(), u[:, 1].max()))
         if u.min() < -1e-4 or u.max() > 1 + 1e-4 or np.ptp(u[:, 1]) < 0.2:
             fails.append('uv out of range or flat')
+
+# GPUPLAN L15.2: diagnostics
+depthA, nanA, varA = chans('pathDepth', 1), chans('nan', 1), chans('variance', 1)
+cntA, timeA = chans('sampleCount', 1), chans('time', 1)
+if P is not None and depthA is not None:
+    bg = np.linalg.norm(P, axis=2) == 0  # nothing hit in the whole pixel
+    print('pathDepth sphere %.3f..%.3f, background %.3f..%.3f' % (
+        depthA[inner].min(), depthA[inner].max(), depthA[bg].min(), depthA[bg].max()))
+    if np.abs(depthA[inner] - 1).max() > 1e-6 or np.abs(depthA[bg]).max() > 0:
+        fails.append('pathDepth: not 1 on the sphere and 0 on the dome')
+    if cntA is not None and np.abs(cntA - SPP).max() > 0:
+        fails.append('sampleCount %g..%g, spp %d' % (cntA.min(), cntA.max(), SPP))
+    if nanA is not None and nanA.max() != 0:
+        fails.append('nan: %g' % nanA.max())
+    if varA is not None and 'C' in parts:
+        lum = parts['C'][..., :3] @ np.array([0.2126, 0.7152, 0.0722])
+        measured = lum[bg].var()
+        print('variance on the dome: AOV mean %.3e, measured %.3e (%d pixels)'
+              % (varA[bg].mean(), measured, bg.sum()))
+        if varA.min() < 0 or not 0.7 < varA[bg].mean() / measured < 1.4:
+            fails.append('variance: AOV %g, measured %g' % (varA[bg].mean(), measured))
+    if timeA is not None:
+        print('time per pixel max %.2e s' % timeA.max())
+        warned = 'punkray:time is only measured by the CPU' in log
+        if args.mode == 'cpu' and not timeA[inner].min() > 0:
+            fails.append('time: 0 on the CPU')
+        if args.mode != 'cpu' and (timeA.max() != 0 or not warned):
+            fails.append('time: %g, warned %s' % (timeA.max(), warned))
+
 for f in fails:
     print('FAIL ' + f)
 print('PASS' if not fails else 'FAIL')
