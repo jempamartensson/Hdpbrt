@@ -5,7 +5,7 @@ name: nightly
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # 02:00 UTC = 03:00 CET
+    - cron: '17 2 * * *'  # 02:17 UTC = 03:17 CET (off the hour: GitHub drops on-the-hour runs under load)
   workflow_dispatch:
 
 permissions:

@@ -1,7 +1,7 @@
 # Nightly tests on the self-hosted runner
 
 `.github/workflows/nightly.yml` runs `tests/ci/nightly.sh` on Jens's machine (Strix Halo,
-gfx1151) every night at 02:00 UTC, or when started by hand (Actions tab, *nightly*, *Run
+gfx1151) every night at 02:17 UTC (GitHub may start it late or skip a night), or when started by hand (Actions tab, *nightly*, *Run
 workflow*). The script:
 
 1. runs `scripts/build.sh` with `GPU=1` into `~/dev/pbrt_hydra/ci/work`: pbrt-v4 plus this
