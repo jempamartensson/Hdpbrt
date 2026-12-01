@@ -52,6 +52,57 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 
 // pbrt camera-space z (looking down +Z; +inf = no hit) -> NDC depth in [0, 1].
 // USD view space looks down -Z, and Gf matrices multiply row vectors.
+// GPUPLAN L15.1: what a binding asks for. A render var (husk, Houdini's
+// Render Settings LOP) comes with aovSettings and is named by the user (e.g.
+// "C"); its meaning is its sourceName/sourceType. Without settings, Hydra's
+// own AOV names apply (the viewport's color, depth, primId, instanceId).
+enum class _AovKind { Color, Depth, PrimId, InstanceId, Other };
+
+static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
+{
+    auto setting = [&](const char *key) {
+        auto it = b.aovSettings.find(TfToken(key));
+        if (it == b.aovSettings.end())
+            return std::string();
+        if (it->second.IsHolding<TfToken>())
+            return it->second.UncheckedGet<TfToken>().GetString();
+        if (it->second.IsHolding<std::string>())
+            return it->second.UncheckedGet<std::string>();
+        return std::string();
+    };
+    const std::string source = setting("sourceName"), type = setting("sourceType");
+    if (source.empty()) {
+        if (b.aovName == HdAovTokens->color)
+            return _AovKind::Color;
+        if (b.aovName == HdAovTokens->depth)
+            return _AovKind::Depth;
+        if (b.aovName == HdAovTokens->primId)
+            return _AovKind::PrimId;
+        if (b.aovName == HdAovTokens->instanceId)
+            return _AovKind::InstanceId;
+        return _AovKind::Other;
+    }
+    if (type == "lpe") {
+        // The beauty as a light path expression: "C.*L", "C.*[LO]", "CO*[LO]"...
+        std::string e;
+        for (char c : source)
+            if (!isspace((unsigned char)c))
+                e += c;
+        if (e == "C.*L" || e == "C.*[LO]" || e == "C.*[OL]" || e == "C.*" || e == "CO*L" ||
+            e == "C<.*>*L")
+            return _AovKind::Color;
+        return _AovKind::Other;
+    }
+    if (source == "C" || source == "Ci" || source == "color" || source == "beauty" ||
+        source == HdAovTokens->color.GetString())
+        return _AovKind::Color;
+    if (source == HdAovTokens->primId.GetString())
+        return _AovKind::PrimId;
+    if (source == HdAovTokens->instanceId.GetString())
+        return _AovKind::InstanceId;
+    return _AovKind::Other;
+}
+
 void HdPunkRayRenderPass::_ToNdcDepth(std::vector<float> *zs, GfMatrix4d const &proj)
 {
     const double a = proj[2][2], b = proj[3][2], c = proj[2][3], d = proj[3][3];
@@ -97,6 +148,9 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                     int(dynamic_cast<HdPunkRayRenderBuffer *>(rb) != nullptr),
                     rb ? int(rb->GetFormat()) : -1, rb ? rb->GetWidth() : 0,
                     rb ? rb->GetHeight() : 0, TfStringify(b.clearValue).c_str());
+            for (auto const &kv : b.aovSettings)
+                fprintf(stderr, "    %s = %s\n", kv.first.GetText(),
+                        TfStringify(kv.second).c_str());
         }
     }
     for (auto &b : bindings) {
@@ -107,9 +161,10 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         auto *pb = dynamic_cast<HdPunkRayRenderBuffer *>(rb);
         if (!pb)
             continue;
-        if (b.aovName == HdAovTokens->color && !color)
+        const _AovKind kind = _ClassifyAov(b);
+        if (kind == _AovKind::Color && !color)
             color = pb;
-        else if (b.aovName == HdAovTokens->depth && !depth &&
+        else if (kind == _AovKind::Depth && !depth &&
                  HdGetComponentCount(pb->GetFormat()) == 1 &&
                  HdGetComponentFormat(pb->GetFormat()) == HdFormatFloat32) {
             depth = pb;
@@ -118,12 +173,11 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                 pb->Clear(&far, 1);
                 pb->SetConverged(true);
             }
-        } else if ((b.aovName == HdAovTokens->primId ||
-                    b.aovName == HdAovTokens->instanceId) &&
+        } else if ((kind == _AovKind::PrimId || kind == _AovKind::InstanceId) &&
                    HdGetComponentCount(pb->GetFormat()) == 1 &&
                    HdGetComponentFormat(pb->GetFormat()) == HdFormatInt32) {
             // Selection: the ids of the nearest hit, streamed back by pbrt.
-            (b.aovName == HdAovTokens->primId ? primId : instanceId) = pb;
+            (kind == _AovKind::PrimId ? primId : instanceId) = pb;
             if (!pb->IsConverged()) {
                 float none = -1.f;
                 pb->Clear(&none, 1);
@@ -131,6 +185,14 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             }
         } else if (!pb->IsConverged()) {
             // Unsupported AOV: fill it with its clear value once.
+            // Only render vars (husk, render settings) are reported; Hydra's own
+            // buffers without a sourceName (elementId, edgeId... for picking) aren't.
+            auto src = b.aovSettings.find(TfToken("sourceName"));
+            if (kind == _AovKind::Other && src != b.aovSettings.end()) {
+                const std::string source = TfStringify(src->second);
+                PUNKRAY_WARN("hdPunkRay: render var %s (%s) isn't supported yet; it keeps "
+                             "its clear value", b.aovName.GetText(), source.c_str());
+            }
             if (b.clearValue.IsHolding<int>()) {
                 float v = float(b.clearValue.UncheckedGet<int>());
                 pb->Clear(&v, 1);
