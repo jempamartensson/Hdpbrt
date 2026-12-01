@@ -338,10 +338,140 @@ struct _Builder {
         return r;
     }
 
+    static std::string NodeString(const HdMaterialNode2 &m, const char *p, const char *def) {
+        VtValue v = _Param(m, p);
+        if (v.IsHolding<TfToken>()) return v.UncheckedGet<TfToken>().GetString();
+        if (v.IsHolding<std::string>()) return v.UncheckedGet<std::string>();
+        return def;
+    }
+    // GPUPLAN L12: the pbrt parameters for where a shading lookup samples
+    // (PunkRayShadePosition): an ND_position node's world space is the hit
+    // (textures sit at world scope), its object space (and anything we can't
+    // evaluate) the mesh's points as a primvar; unconnected: object space if
+    // `unconnectedObject` (a defaultgeomprop Pobject), else the input's value.
+    std::string ShadePosition(const HdMaterialNode2 &n, bool unconnectedObject) {
+        TfToken o;
+        const HdMaterialNode2 *pos = net.Upstream(n, TfToken("position"), &o);
+        bool objectP = !pos && unconnectedObject;
+        std::ostringstream os;
+        if (!pos) {
+            if (!objectP) {
+                const GfVec3f c = _Color(n, "position", GfVec3f(0.f));
+                os << " \"string source\" \"constant\" \"float position\" [" << c[0] << " "
+                   << c[1] << " " << c[2] << "]";
+            }
+        } else if (TfStringStartsWith(pos->nodeTypeId.GetString(), "ND_position_")) {
+            // MaterialX position: object space unless it says world.
+            if (NodeString(*pos, "space", "object") == "world")
+                os << " \"string source\" \"space\"";
+            else
+                objectP = true;
+        } else {
+            PUNKRAY_WARN("hdPunkRay: %s: position from %s isn't supported; using "
+                         "object-space P", n.nodeTypeId.GetText(), pos->nodeTypeId.GetText());
+            objectP = true;
+        }
+        if (objectP) {
+            os << " \"string source\" \"primvar\" \"string primvar\" "
+               << HdPunkRay_Quote(HdPunkRay_ObjectPPrimvar);
+            auto entry = std::make_pair(std::string(HdPunkRay_ObjectPPrimvar), 3);
+            if (std::find(desc.surfacePrimvars.begin(), desc.surfacePrimvars.end(), entry) ==
+                desc.surfacePrimvars.end())
+                desc.surfacePrimvars.push_back(entry);
+        }
+        return os.str();
+    }
+
+    // GPUPLAN L12.1: Punk Ray's Volume Sample (ND_punkray_volumesample_*,
+    // houdini/materialx/punkray_volumesample.mtlx) as pbrt "punkrayvolumesample"
+    // over the grid converted to NanoVDB. Unauthored inputs take the
+    // nodedef's defaults (grid density / vel / Cd by output type).
+    std::string VolumeSampleTexture(const HdMaterialNode2 &n, const char *input, bool isColor,
+                                    int component) {
+        const std::string type = n.nodeTypeId.GetString();
+        const bool scalar = TfStringEndsWith(type, "_float");
+        const std::string file = _AssetPath(_Param(n, "file"));
+        if (file.empty() || !primvarTextures || !delegate)
+            return {};
+        const std::string grid = NodeString(
+            n, "grid", scalar ? "density" : TfStringEndsWith(type, "_color3") ? "Cd" : "vel");
+        const std::string nvdb = delegate->GetVolumeGrid(file, grid);
+        if (nvdb.empty())
+            return {};
+        const GfVec3f def = _Color(n, "default", GfVec3f(0.f));
+        std::ostringstream os;
+        const std::string name = prefix + "_" + input + std::to_string(texCount++);
+        os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"")
+           << " \"punkrayvolumesample\" \"string filename\" " << HdPunkRay_Quote(nvdb)
+           << " \"string filter\" " << HdPunkRay_Quote(NodeString(n, "filter", "trilinear"))
+           << " \"float default\" [" << def[0] << " " << def[1] << " " << def[2] << "]";
+        if (!isColor)
+            os << " \"integer component\" " << component;
+        os << ShadePosition(n, true) << "\n";
+        desc.textures += os.str();
+        return name;
+    }
+
+    // GPUPLAN L12.2: Karma's Point Read (kma_pcread) as pbrt "punkraypointread":
+    // the file converted to pbrt's point format (Houdini flavor), the query
+    // position from an ND_position node (object space: the mesh's points as
+    // a primvar; world: the hit) or the constant input. `component`: the
+    // channel a float input reads.
+    std::string PointReadTexture(const HdMaterialNode2 &n, const char *input, bool isColor,
+                                 int component) {
+        auto integer = [&](const char *p, int def) {
+            VtValue v = _Param(n, p);
+            if (v.IsHolding<int>()) return v.UncheckedGet<int>();
+            if (v.IsHolding<long>()) return int(v.UncheckedGet<long>());
+            if (v.IsHolding<float>()) return int(v.UncheckedGet<float>());
+            return def;
+        };
+        const std::string file = _AssetPath(_Param(n, "file"));
+        if (file.empty() || !primvarTextures || !delegate)
+            return {};
+        const std::string points =
+            delegate->GetPointFile(file, NodeString(n, "pattrib", "P"),
+                                   NodeString(n, "radiusattrib", "pscale"),
+                                   NodeString(n, "attrib", ""));
+        if (points.empty())
+            return {};
+        std::ostringstream os;
+        const std::string name = prefix + "_" + input + std::to_string(texCount++);
+        os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"")
+           << " \"punkraypointread\" \"string filename\" " << HdPunkRay_Quote(points)
+           << " \"float radius\" " << _Float(n, "radius", 0.1f) << " \"float radiusscale\" "
+           << _Float(n, "radiusscale", 1.f) << " \"integer maxpoints\" "
+           << integer("maxpoints", 10) << " \"float linearfalloff\" "
+           << _Float(n, "linearfalloff", 0.f) << " \"float smoothrolloff\" "
+           << _Float(n, "smoothrolloff", 1.f) << " \"integer blendmode\" "
+           << integer("blendmode", 0);
+        if (!isColor)
+            os << " \"integer component\" " << component;
+        // Unconnected: the input's value (0 by default), as Karma.
+        os << ShadePosition(n, false);
+        os << "\n";
+        desc.textures += os.str();
+        return name;
+    }
+
     std::string Texture(const HdMaterialNode2 &node, const char *input, bool isColor,
                         bool *fromPrimvar = nullptr, bool roughness = false) {
         TfToken output;
         const HdMaterialNode2 *up = net.Upstream(node, TfToken(input), &output);
+        // A float input reading one channel of a Point Read or Volume Sample
+        // (ND_extract_*).
+        int component = 0;
+        if (up && TfStringStartsWith(up->nodeTypeId.GetString(), "ND_extract_")) {
+            TfToken o;
+            const HdMaterialNode2 *src = net.Upstream(*up, TfToken("in"), &o);
+            if (src && (src->nodeTypeId == TfToken("kma_pcread") ||
+                        TfStringStartsWith(src->nodeTypeId.GetString(),
+                                           "ND_punkray_volumesample_"))) {
+                VtValue i = _Param(*up, "index");
+                component = i.IsHolding<int>() ? std::clamp(i.UncheckedGet<int>(), 0, 2) : 0;
+                up = src;
+            }
+        }
         // Look through a single convert/dot pass-through node.
         if (up && !_IsTextureNode(*up) && !_IsPrimvarNode(*up) &&
             (TfStringStartsWith(up->nodeTypeId.GetString(), "ND_convert") ||
@@ -350,6 +480,10 @@ struct _Builder {
         }
         if (!up)
             return {};
+        if (up->nodeTypeId == TfToken("kma_pcread"))
+            return PointReadTexture(*up, input, isColor, component);
+        if (TfStringStartsWith(up->nodeTypeId.GetString(), "ND_punkray_volumesample_"))
+            return VolumeSampleTexture(*up, input, isColor, component);
         if (_IsPrimvarNode(*up)) {
             std::string pv;
             int width = 1;

@@ -352,12 +352,15 @@ struct HdPunkRayPrimvar {
 HdPunkRayPrimvar HdPunkRay_FindPrimvar(HdSceneDelegate *sd, SdfPath const &id,
                                  const std::vector<TfToken> &names, bool anyVec2 = false);
 GfVec3f HdPunkRay_AverageColor(VtValue const &v, bool *ok);
-// Primvar `name` (Houdini's Cd falls back to displayColor) as `width` floats
-// per element, with its interpolation. False when the prim doesn't have it
-// (*unsupported: it has it, in a type that can't be read as floats).
+// A primvar name materials ask for to read object-space P (the points).
+constexpr const char *HdPunkRay_ObjectPPrimvar = "__punkrayPobject";
 // A primvar value as `width` floats per element (fewer components broadcast
 // from one, else padded with zeros). False for types that aren't numbers.
 bool HdPunkRay_FlattenPrimvar(const VtValue &v, int width, std::vector<float> *out);
+// Primvar `name` (Houdini's Cd falls back to displayColor;
+// HdPunkRay_ObjectPPrimvar is the points) as `width` floats per element, with
+// its interpolation. False when the prim doesn't have it (*unsupported: it
+// has it, in a type that can't be read as floats).
 bool HdPunkRay_FetchPrimvar(HdSceneDelegate *sd, SdfPath const &id, std::string const &name,
                          int width, HdInterpolation *interp, std::vector<float> *vals,
                          bool *unsupported = nullptr);
@@ -881,6 +884,12 @@ public:
     // categories, or "" when no light uses linking.
     int LinkBit(TfToken const &collection);
     std::string LinkParam(VtArray<TfToken> const &categories);
+    // GPUPLAN L12.2: a point file for Karma's Point Read (kma_pcread) in pbrt's
+    // format (positions, radius and the looked-up attribute), converted from
+    // a Houdini geometry file through the HDK (Houdini flavor only); cached
+    // per file, mtime and attribute names. Empty on failure (warns).
+    std::string GetPointFile(const std::string &file, const std::string &pattrib,
+                             const std::string &radattrib, const std::string &attrib);
     // HdPunkRay_WriteIESTable, cached per file, mtime, angle scale and normalize.
     std::string GetIESTable(const std::string &ies, float angleScale, bool normalize);
     // A Houdini op: image (COP node, Houdini flavor) cooked into a float PFM.
@@ -893,6 +902,10 @@ public:
     std::string GetHoudiniEquiArea(const std::string &opPath);
     // Called by the render pass on every execute (at most 4 checks a second).
     void PollHoudiniImages();
+    // GPUPLAN L12.1: one grid of a .vdb (float or vector) as a NanoVDB file for
+    // pbrt's "punkrayvolumesample" texture; cached per file, mtime and grid.
+    // Empty on failure (warns).
+    std::string GetVolumeGrid(const std::string &vdb, const std::string &grid);
     bool GetNanoVDB(const std::string &vdb, const std::string &densityGrid,
                     const std::string &temperatureGrid, std::string *nvdb, GfRange3d *bbox);
 
@@ -931,6 +944,7 @@ private:
     std::map<std::string, std::string> _equiAreaCache;
     std::map<std::string, std::pair<std::string, GfRange3d>> _nanoVdbCache;
     std::map<std::string, std::string> _iesCache;
+    std::map<std::string, std::string> _pointFileCache;
     struct _HoudiniImage {
         std::string version, file;   // file: stable for the op: path
         std::string equiArea;        // stable too, when a dome uses it

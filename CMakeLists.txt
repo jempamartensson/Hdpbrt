@@ -76,11 +76,13 @@ if(PUNKRAY_FLAVOR STREQUAL "houdini")
   set_target_properties(hdPunkRay PROPERTIES INSTALL_RPATH "${HFS}/dsolib" BUILD_RPATH "${HFS}/dsolib")
   # op: images (COP nodes) through the HDK's TIL_CopResolver. Only this file
   # sees the HDK's defines (from `hcustom -c`); it includes no USD headers.
-  target_sources(hdPunkRay PRIVATE hdPunkRay/houdiniImage.cpp)
-  set_source_files_properties(hdPunkRay/houdiniImage.cpp PROPERTIES COMPILE_DEFINITIONS
+  # Point files for Karma's Point Read (kma_pcread) through GU_Detail, the
+  # same way (houdiniPoints.cpp).
+  target_sources(hdPunkRay PRIVATE hdPunkRay/houdiniImage.cpp hdPunkRay/houdiniPoints.cpp)
+  set_source_files_properties(hdPunkRay/houdiniImage.cpp hdPunkRay/houdiniPoints.cpp PROPERTIES COMPILE_DEFINITIONS
     "VERSION=\"${PUNKRAY_HOUDINI_VERSION}\";_GNU_SOURCE;LINUX;AMD64;SIZEOF_VOID_P=8;SESI_LITTLE_ENDIAN;HBOOST_ASIO_USE_TS_EXECUTOR_AS_DEFAULT=1;HBOOST_BIND_GLOBAL_PLACEHOLDERS=1;ENABLE_THREADS;USE_PTHREADS;_REENTRANT;_FILE_OFFSET_BITS=64;OPENCL_ENABLED=1;OPENVDB_ENABLED=1"
     COMPILE_OPTIONS "-faligned-new")
-  target_link_libraries(hdPunkRay PRIVATE ${HFS}/dsolib/libHoudiniUT.so)
+  target_link_libraries(hdPunkRay PRIVATE ${HFS}/dsolib/libHoudiniUT.so ${HFS}/dsolib/libHoudiniGEO.so)
 elseif(PUNKRAY_FLAVOR STREQUAL "blender")
   set(BLENDER_LIB "/opt/blender-5.3.0-linux-x64/lib" CACHE PATH "Blender lib dir")
   set(USD_SOURCE "" CACHE PATH "OpenUSD source tree matching Blender's USD")
@@ -137,5 +139,7 @@ if(PUNKRAY_FLAVOR STREQUAL "houdini")
   install(FILES houdini/UsdRenderers.json DESTINATION .)
   install(DIRECTORY houdini/soho DESTINATION .)
   install(DIRECTORY houdini/scripts DESTINATION .)
+  # Punk Ray's own MaterialX nodes as VOPs (tools/make_punkray_vops.py), GPUPLAN L12.1.
+  install(DIRECTORY houdini/otls DESTINATION .)
   install(DIRECTORY houdini/python3.13libs DESTINATION .)  # husk verbose callback (L11.1)
 endif()

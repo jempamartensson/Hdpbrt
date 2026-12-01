@@ -39,6 +39,10 @@ bool HdPunkRay_HoudiniImage(const std::string &path, std::string *version,
                          std::string (*writeTo)(void *ctx, const std::string &version),
                          void *ctx, int *opid, std::string *error);
 long long HdPunkRay_HoudiniImageVersion(int opid);
+bool HdPunkRay_HoudiniPointFile(const std::string &in, const std::string &out,
+                                const std::string &pattrib, const std::string &radattrib,
+                                const std::string &attrib, std::string *warning,
+                                std::string *error);
 #endif
 
 PXR_NAMESPACE_OPEN_SCOPE
@@ -796,6 +800,39 @@ std::string HdPunkRayRenderDelegate::GetIESTable(const std::string &ies, float a
     return out;
 }
 
+std::string HdPunkRayRenderDelegate::GetPointFile(const std::string &file,
+                                                 const std::string &pattrib,
+                                                 const std::string &radattrib,
+                                                 const std::string &attrib)
+{
+    struct stat st;
+    if (stat(file.c_str(), &st) != 0) {
+        PUNKRAY_WARN("hdPunkRay: point file not found: %s", file.c_str());
+        return {};
+    }
+#ifdef PUNKRAY_HOUDINI
+    const std::string key = file + "@" + std::to_string((long long)st.st_mtime) + "@" +
+                            pattrib + "@" + radattrib + "@" + attrib;
+    std::lock_guard<std::mutex> l(_texMutex);
+    auto it = _pointFileCache.find(key);
+    if (it != _pointFileCache.end())
+        return it->second;
+    std::string out = NewTempPath("points", ".prp"), warning, error;
+    if (!::HdPunkRay_HoudiniPointFile(file, out, pattrib, radattrib, attrib, &warning,
+                                      &error)) {
+        PUNKRAY_WARN("hdPunkRay: Point Read: %s", error.c_str());
+        out.clear();
+    } else if (!warning.empty())
+        PUNKRAY_WARN("hdPunkRay: Point Read: %s", warning.c_str());
+    _pointFileCache[key] = out;
+    return out;
+#else
+    PUNKRAY_WARN("hdPunkRay: Point Read (%s) needs Houdini to read point files",
+                 file.c_str());
+    return {};
+#endif
+}
+
 bool HdPunkRayRenderDelegate::_CookHoudiniImage(const std::string &opPath, _HoudiniImage &img)
 {
 #ifdef PUNKRAY_HOUDINI
@@ -981,6 +1018,40 @@ bool HdPunkRayRenderDelegate::GetNanoVDB(const std::string &vdb, const std::stri
     *nvdb = it->second.first;
     *bbox = it->second.second;
     return !nvdb->empty();
+}
+
+std::string HdPunkRayRenderDelegate::GetVolumeGrid(const std::string &vdb,
+                                                  const std::string &grid)
+{
+    struct stat st;
+    if (stat(vdb.c_str(), &st) != 0) {
+        PUNKRAY_WARN("hdPunkRay: Volume Sample: file not found: %s", vdb.c_str());
+        return {};
+    }
+    const std::string key =
+        "grid@" + vdb + "@" + std::to_string((long long)st.st_mtime) + "@" + grid;
+    std::lock_guard<std::mutex> l(_texMutex);
+    auto it = _nanoVdbCache.find(key);
+    if (it == _nanoVdbCache.end()) {
+        std::string tool = _FindTool(std::filesystem::path(_PbrtExecutable()).parent_path(),
+                                     "punkray_vdb2nvdb", "hdpbrt_vdb2nvdb");
+        std::string out = NewTempPath("grid", ".nvdb");
+        const std::string log = NewTempPath("vdb2nvdb", ".log");
+        if (!_RunTool({tool, "--grid", vdb, out, grid}, log)) {
+            std::string why;
+            if (FILE *f = fopen(log.c_str(), "r")) {
+                char buf[512];
+                if (fgets(buf, sizeof(buf), f))
+                    why = TfStringTrim(buf);
+                fclose(f);
+            }
+            PUNKRAY_WARN("hdPunkRay: Volume Sample: grid \"%s\" of %s: %s", grid.c_str(),
+                         vdb.c_str(), why.empty() ? "conversion failed" : why.c_str());
+            out.clear();
+        }
+        it = _nanoVdbCache.emplace(key, std::make_pair(out, GfRange3d())).first;
+    }
+    return it->second.first;
 }
 
 // GPUPLAN L10: the Camera statement for a texture bake, from the settings the
