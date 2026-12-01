@@ -10,10 +10,12 @@ whose emissiveColor is the baked image (raw: the working space's numbers).
 Rendered through an orthographic camera, the emissive sphere's beauty must
 equal the original's diffuse render var (Lambert: view independent) inside
 the silhouette: mean ratio within 1%, 95% of pixels within 5%.
-Every image is written in the working space (ACEScg): husk would otherwise
-convert color render vars to the EXR's Rec.709 (Houdini 22's default OCIO
-config has scene_linear ACEScg), and the round trip would also test how
-Rec.709 images become emission (a separate pbrt matter, GPUPLAN L10.3 notes).
+Twice: with every image written in the working space (ACEScg) and the bake
+read back raw, and as husk does by default (color render vars converted to the
+EXR's Rec.709: Houdini 22's default OCIO config has scene_linear ACEScg) with
+the bake read back as an ordinary texture, so a Rec.709 image becomes emission
+in the working space (pbrt patch 79: Bradford, white stays white; before it the
+emission came out bluish, R 0.96 / B 1.095).
 
   hython tests/bake/bake_roundtrip.py [--mode cpu|cpu-wf|gpu] [--out DIR]
 """
@@ -39,7 +41,12 @@ NU, NV, TEX, RES = 96, 48, 256, 128
 fails = []
 
 
+WORKING, TEXCS = True, 'raw'
+
+
 def working_space_outputs(stage):
+    if not WORKING:
+        return
     for prim in stage.Traverse():
         if prim.GetTypeName() == 'RenderVar':
             prim.CreateAttribute('driver:parameters:aov:husk:output_colorspace',
@@ -95,7 +102,7 @@ def material(st, prim, texture=None):
         tx = UsdShade.Shader.Define(st, '/World/mat/tex')
         tx.CreateIdAttr('UsdUVTexture')
         tx.CreateInput('file', Sdf.ValueTypeNames.Asset).Set(texture)
-        tx.CreateInput('sourceColorSpace', Sdf.ValueTypeNames.Token).Set('raw')
+        tx.CreateInput('sourceColorSpace', Sdf.ValueTypeNames.Token).Set(TEXCS)
         tx.CreateInput('wrapS', Sdf.ValueTypeNames.Token).Set('repeat')
         tx.CreateInput('wrapT', Sdf.ValueTypeNames.Token).Set('clamp')
         tx.CreateInput('st', Sdf.ValueTypeNames.Float2).ConnectToSource(rd.ConnectableAPI(), 'result')
@@ -135,90 +142,104 @@ def read(path):
     return a[..., :3]
 
 
-# 1. Bake the lit sphere's combined diffuse with the Karma Bake LOP.
-geo = os.path.join(out, 'geo.usda')
-st = Usd.Stage.CreateNew(geo)
-UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.y)
-material(st, sphere(st).GetPrim())
-lights(st)
-st.GetRootLayer().Save()
-sub = hou.node('/stage').createNode('sublayer')
-sub.parm('filepath1').set(geo)
-b = hou.node('/stage').createNode('karmatexturebaker')
-b.setInput(0, sub)
-b.parm('bakemode').set('single')
-b.parm('bakemeshsingle').set('/World/ball')
-b.parm('resolutionx').set(TEX)
-b.parm('resolutiony').set(TEX)
-b.parm('image_format').set('exr')
-b.parm('picture').set(os.path.join(out, 'bake_<UDIM>.exr'))
-b.parm('aov_Nt').set(0)
-b.parm('enable_lighting').set(1)
-b.parm('aov_combineddiffuse').set(1)
-b.cook(force=True)
-bake_usd = os.path.join(out, 'bake.usda')
-b.stage().Export(bake_usd)
-bst = Usd.Stage.Open(bake_usd)
-mode_attrs(bst.GetPrimAtPath('/Render/karmabake_1001'))
-working_space_outputs(bst)
-bst.Save()
-log = render(bake_usd, '/Render/karmabake_1001')
-if 'Texture baking' in log or 'isn\'t supported' in log:
-    fails.append('bake warned: %s' % [l.strip() for l in log.splitlines()
-                                       if 'Texture baking' in l or 'supported' in l][:2])
-baked = [f for f in os.listdir(out) if f.startswith('bake_1001') and 'combineddiffuse' in f]
-if not baked:
-    sys.exit('no baked image in ' + out)
-texture = os.path.join(out, baked[0])
+def run(variant):
+    """One round trip: "acescg" (every image in the working space, the bake
+    read back raw) or "rec709" (husk's default: colour vars written as
+    Rec.709, the bake read back as an ordinary texture, auto)."""
+    global WORKING, TEXCS
+    WORKING, TEXCS = variant == 'acescg', ('raw' if variant == 'acescg' else 'auto')
+    vdir = os.path.join(out, variant)
+    os.makedirs(vdir, exist_ok=True)
+    hou.hipFile.clear(suppress_save_prompt=True)
+    # 1. Bake the lit sphere's combined diffuse with the Karma Bake LOP.
+    geo = os.path.join(vdir, 'geo.usda')
+    st = Usd.Stage.CreateNew(geo)
+    UsdGeom.SetStageUpAxis(st, UsdGeom.Tokens.y)
+    material(st, sphere(st).GetPrim())
+    lights(st)
+    st.GetRootLayer().Save()
+    sub = hou.node('/stage').createNode('sublayer')
+    sub.parm('filepath1').set(geo)
+    b = hou.node('/stage').createNode('karmatexturebaker')
+    b.setInput(0, sub)
+    b.parm('bakemode').set('single')
+    b.parm('bakemeshsingle').set('/World/ball')
+    b.parm('resolutionx').set(TEX)
+    b.parm('resolutiony').set(TEX)
+    b.parm('image_format').set('exr')
+    b.parm('picture').set(os.path.join(vdir, 'bake_<UDIM>.exr'))
+    b.parm('aov_Nt').set(0)
+    b.parm('enable_lighting').set(1)
+    b.parm('aov_combineddiffuse').set(1)
+    b.cook(force=True)
+    bake_usd = os.path.join(vdir, 'bake.usda')
+    b.stage().Export(bake_usd)
+    bst = Usd.Stage.Open(bake_usd)
+    mode_attrs(bst.GetPrimAtPath('/Render/karmabake_1001'))
+    working_space_outputs(bst)
+    bst.Save()
+    log = render(bake_usd, '/Render/karmabake_1001')
+    if 'Texture baking' in log or 'isn\'t supported' in log:
+        fails.append('bake warned: %s' % [l.strip() for l in log.splitlines()
+                                           if 'Texture baking' in l or 'supported' in l][:2])
+    baked = [f for f in os.listdir(vdir) if f.startswith('bake_1001') and 'combineddiffuse' in f]
+    if not baked:
+        sys.exit('no baked image in ' + vdir)
+    texture = os.path.join(vdir, baked[0])
 
 
-def camera_scene(path, texture):
-    s = Usd.Stage.CreateNew(path)
-    UsdGeom.SetStageUpAxis(s, UsdGeom.Tokens.y)
-    material(s, sphere(s).GetPrim(), texture)
-    if texture is None:
-        lights(s)
-    cam = UsdGeom.Camera.Define(s, '/World/cam')
-    cam.GetProjectionAttr().Set(UsdGeom.Tokens.orthographic)
-    cam.GetHorizontalApertureAttr().Set(24.0)  # tenths of a unit: 2.4 wide
-    cam.GetVerticalApertureAttr().Set(24.0)
-    UsdGeom.Xformable(cam).AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
-    rs = UsdRender.Settings.Define(s, '/Render/cam')
-    rs.GetCameraRel().SetTargets(['/World/cam'])
-    rs.GetResolutionAttr().Set(Gf.Vec2i(RES, RES))
-    mode_attrs(rs.GetPrim())
-    prod = UsdRender.Product.Define(s, '/Render/cam/product')
-    img = path.replace('.usda', '.exr')
-    prod.GetProductNameAttr().Set(img)
-    v = UsdRender.Var.Define(s, '/Render/cam/out')
-    v.GetDataTypeAttr().Set('color3f')
-    v.GetSourceNameAttr().Set('C' if texture else 'C<RD>.*L')
-    v.GetSourceTypeAttr().Set('raw' if texture else 'lpe')
-    v.GetPrim().CreateAttribute('driver:parameters:aov:name', Sdf.ValueTypeNames.String,
-                                custom=True).Set('out')
-    prod.GetOrderedVarsRel().AddTarget(v.GetPath())
-    rs.GetProductsRel().SetTargets([prod.GetPath()])
-    working_space_outputs(s)
-    s.GetRootLayer().Save()
-    render(path, '/Render/cam')
-    return read(img)
+    def camera_scene(path, texture):
+        s = Usd.Stage.CreateNew(path)
+        UsdGeom.SetStageUpAxis(s, UsdGeom.Tokens.y)
+        material(s, sphere(s).GetPrim(), texture)
+        if texture is None:
+            lights(s)
+        cam = UsdGeom.Camera.Define(s, '/World/cam')
+        cam.GetProjectionAttr().Set(UsdGeom.Tokens.orthographic)
+        cam.GetHorizontalApertureAttr().Set(24.0)  # tenths of a unit: 2.4 wide
+        cam.GetVerticalApertureAttr().Set(24.0)
+        UsdGeom.Xformable(cam).AddTranslateOp().Set(Gf.Vec3d(0, 0, 5))
+        rs = UsdRender.Settings.Define(s, '/Render/cam')
+        rs.GetCameraRel().SetTargets(['/World/cam'])
+        rs.GetResolutionAttr().Set(Gf.Vec2i(RES, RES))
+        mode_attrs(rs.GetPrim())
+        prod = UsdRender.Product.Define(s, '/Render/cam/product')
+        img = path.replace('.usda', '.exr')
+        prod.GetProductNameAttr().Set(img)
+        v = UsdRender.Var.Define(s, '/Render/cam/vdir')
+        v.GetDataTypeAttr().Set('color3f')
+        v.GetSourceNameAttr().Set('C' if texture else 'C<RD>.*L')
+        v.GetSourceTypeAttr().Set('raw' if texture else 'lpe')
+        v.GetPrim().CreateAttribute('driver:parameters:aov:name', Sdf.ValueTypeNames.String,
+                                    custom=True).Set('vdir')
+        prod.GetOrderedVarsRel().AddTarget(v.GetPath())
+        rs.GetProductsRel().SetTargets([prod.GetPath()])
+        working_space_outputs(s)
+        s.GetRootLayer().Save()
+        render(path, '/Render/cam')
+        return read(img)
 
 
-# 2. The original's diffuse and the emissive copy, through the same camera.
-ref = camera_scene(os.path.join(out, 'diffuse.usda'), None)
-emit = camera_scene(os.path.join(out, 'emissive.usda'), texture)
-c = (np.arange(RES) + 0.5) / RES * 2.4 - 1.2
-xx, yy = np.meshgrid(c, -c)
-inside = xx * xx + yy * yy < 0.9 ** 2
-lit = inside & (ref.mean(-1) > 0.05)
-ratio = emit[lit].mean() / ref[lit].mean()
-rel = np.abs(emit - ref).mean(-1)[lit] / ref.mean(-1)[lit]
-print('%s: emissive / diffuse mean ratio %.4f over %d pixels, |rel diff| median %.4f, '
-      '95%% %.4f' % (args.mode, ratio, lit.sum(), np.median(rel), np.percentile(rel, 95)))
-if abs(ratio - 1) > 0.01:
-    fails.append('mean ratio %.4f' % ratio)
-if np.percentile(rel, 95) > 0.05:
-    fails.append('95th percentile relative difference %.4f' % np.percentile(rel, 95))
+    # 2. The original's diffuse and the emissive copy, through the same camera.
+    ref = camera_scene(os.path.join(vdir, 'diffuse.usda'), None)
+    emit = camera_scene(os.path.join(vdir, 'emissive.usda'), texture)
+    c = (np.arange(RES) + 0.5) / RES * 2.4 - 1.2
+    xx, yy = np.meshgrid(c, -c)
+    inside = xx * xx + yy * yy < 0.9 ** 2
+    lit = inside & (ref.mean(-1) > 0.05)
+    ratio = emit[lit].mean() / ref[lit].mean()
+    rel = np.abs(emit - ref).mean(-1)[lit] / ref.mean(-1)[lit]
+    print('%s %s: emissive / diffuse mean ratio %.4f over %d pixels, |rel diff| median %.4f, '
+          '95%% %.4f' % (variant, args.mode, ratio, lit.sum(), np.median(rel), np.percentile(rel, 95)))
+    if abs(ratio - 1) > 0.01:
+        fails.append('%s: mean ratio %.4f' % (variant, ratio))
+    if np.percentile(rel, 95) > 0.05:
+        fails.append('%s: 95th percentile relative difference %.4f'
+                     % (variant, np.percentile(rel, 95)))
+
+
+for variant in ('acescg', 'rec709'):
+    run(variant)
 
 for f in fails:
     print('FAIL ' + f)

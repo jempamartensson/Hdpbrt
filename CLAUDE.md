@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (78 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (79 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -470,6 +470,18 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    (Karma averages per-sample distances: differs on texels where the high surface crosses the
    low one). MikkTSpace: `src/ext/mikktspace` (Cycles' copy, Apache-2.0), only included by
    `util/punkraymikk.cpp` (it defines a `uint` macro; `LIKELY` defined there).
+79. Images that emit light in the working space: an image whose color space isn't the scene's
+   (`ColorSpace`) is converted to it with Bradford adaptation (`PunkRayAdaptRGBColorSpace` in
+   util/colorspace) before it becomes illuminant spectra, so its white stays the working
+   space's white: image infinite and portal lights, projection lights and image area lights
+   convert their image at creation (`PunkRayEmissionToWorkingSpace` in lights.cpp, before
+   SelectChannels so the copy lands in the light's allocator; normalization then uses the
+   working illuminant), illuminant-type `imagemap` textures (emission textures, patch 46)
+   multiply by the matrix at lookup (`SpectrumImageTexture::punkrayToIllum`). Before, pbrt used
+   the image's own illuminant: a Rec.709 image emitted D65 white, bluish in ACEScg (R 0.96, B
+   1.095 for a mid grey). Splats already did this. Albedo textures keep pbrt's spectral
+   upsampling in the image's own space (unchanged). No change when the image is in the
+   working space (Typhoon suites: Rec.709).
 
 ## Done in the 2026-11-22 session
 
@@ -652,7 +664,8 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   sRGB, unlabeled EXR, EXR labeled Rec.709 and even labeled AP1, .hdr) is read as Rec.709 and
   converted; color temperature is Rec.709 converted (Bradford D65 -> ACES white). Punk Ray: images
   keep pbrt's rule (file metadata, else sRGB primaries; an AP1-labeled EXR stays AP1, unlike
-  Karma); `"string colorspace"` = working space for raw textures (UsdUVTexture raw, MaterialX
+  Karma; images that emit, i.e. dome/area/projection light images and emission textures, are
+  converted to the working space with Bradford since pbrt patch 79, as Karma); `"string colorspace"` = working space for raw textures (UsdUVTexture raw, MaterialX
   Raw/data) and COP images; named MaterialX/OCIO spaces (ACEScg/AP1, 2020, sRGB/709) as such;
   `HdPunkRayWorkingSpace::FromRec709` for color temperature and Karma's pyro blackbody table;
   working-space luminance for the dome's color tint. Media in ACEScg use pbrt's RGB
@@ -1004,8 +1017,10 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   colors with known values must set it or expect Rec.709. (3) pbrt turns an image used as an
   illuminant (emission textures, image lights) into a spectrum with the image's own color
   space's illuminant: a Rec.709 image emits D65 white, bluish in an ACEScg render (R 0.96, B
-  1.095 for a mid grey); Karma converts with Bradford. Not fixed yet (planned as the next pbrt
-  patch). (4) Only the first render var with the beauty's source gets it (others stay 0).
+  1.095 for a mid grey); Karma converts with Bradford. Fixed by pbrt patch 79
+  (`tests/aces/image_illuminants.py`: sRGB image as dome and as emission vs Karma under the
+  ACES config, within 0.2%; `bake_roundtrip.py` now also runs husk's Rec.709 output read back
+  as an ordinary texture). (4) Only the first render var with the beauty's source gets it (others stay 0).
   Punk Ray shades meshes without authored normals flat, Karma smooths them (the pyramid test).
  Side finding: with
   `pbrt:workingSpace lin_rec709`, husk's EXR came out as if converted ACEScg -> Rec.709 (pbrt's
