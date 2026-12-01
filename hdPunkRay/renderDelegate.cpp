@@ -434,6 +434,47 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
     std::string note = "Device: " + device;
     if (ttfp >= 0)
         note += TfStringPrintf("\nFirst pixel: %.2f s", ttfp);
+    // GPUPLAN L11.3: pbrt's statistics table ("  Category" lines, then
+    // "    Title    value" lines) as statistics.<category>.<title> = value text.
+    const std::string statsText = stat("statistics");
+    if (!statsText.empty()) {
+        VtDictionary all, cat;
+        std::string catName;
+        for (const std::string &line : TfStringSplit(statsText, "\n")) {
+            if (TfStringStartsWith(line, "    ")) {
+                const std::string body = TfStringTrim(line);
+                const size_t gap = body.find("  ");
+                if (gap != std::string::npos && !catName.empty())
+                    cat[body.substr(0, gap)] = TfStringTrim(body.substr(gap));
+            } else if (TfStringStartsWith(line, "  ")) {
+                if (!catName.empty())
+                    all[catName] = cat;
+                catName = TfStringTrim(line);
+                cat = VtDictionary();
+            }
+        }
+        if (!catName.empty())
+            all[catName] = cat;
+        std::lock_guard<std::mutex> lock(_statsMutex);
+        if (all.count("Scene")) {
+            _worldStatistics = all;
+        } else if (!_worldStatistics.empty()) {
+            // Camera-only render: scene-level entries from the world's render.
+            for (const char *c : {"Scene", "Geometry", "BVH", "Memory"}) {
+                auto w = _worldStatistics.find(c);
+                if (w == _worldStatistics.end() || !w->second.IsHolding<VtDictionary>())
+                    continue;
+                VtDictionary merged = all.count(c) && all[c].IsHolding<VtDictionary>()
+                                          ? all[c].UncheckedGet<VtDictionary>() : VtDictionary();
+                for (auto const &kv : w->second.UncheckedGet<VtDictionary>())
+                    if (!merged.count(kv.first) && kv.first != "Nodes visited")
+                        merged[kv.first] = kv.second;
+                all[c] = merged;
+            }
+            d["statistics_world_kept"] = true;
+        }
+        d["statistics"] = all;
+    }
     // GPUPLAN L11.3: pbrt's warnings and errors join the delegate's problems.
     for (const std::string &line : TfStringSplit(stat("problems"), "\n"))
         if (!line.empty())

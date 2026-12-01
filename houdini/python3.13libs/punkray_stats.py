@@ -9,6 +9,7 @@
 #   -V 1: a line when a frame starts and a summary when it ends
 #   -V 2 and up: also stage changes and progress (every 10 %, or every
 #                30 s when progress is slow)
+#   -V 3 and up: also pbrt's statistics (rays, geometry, BVH, memory)
 import json
 import sys
 import time
@@ -62,6 +63,11 @@ class State:
                     stage.lower(), rs.get('renderProgressAnnotation') or _time(elapsed),
                     ', first pixel %s' % _time(ttfp) if ttfp is not None else '',
                     ', peak memory %s' % _mem(peak) if peak else ''))
+                if level >= 3:
+                    for cat, entries in sorted(rs.get('statistics', {}).items()):
+                        print('    %s' % cat, flush=True)
+                        for title, value in sorted(entries.items()):
+                            print('      %-40s %s' % (title, value), flush=True)
                 problems = rs.get('problems', [])
                 if problems:
                     self.say('Punk Ray: %d problem%s:' % (rs.get('problem_count', len(problems)),

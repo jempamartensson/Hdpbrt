@@ -11,7 +11,8 @@
 # render again. Checks: the stage reaches "Rendering" and progress climbs
 # (never down within a render) to 100 % with stage "Done"; totalClockTime
 # stops when the render is done; peak memory and time to first pixel are
-# reported; after the camera move the stats start over. Exit status 0 when
+# reported; after the camera move the stats start over; pbrt's statistics
+# arrive for each render on its own. Exit status 0 when
 # every mode passes; the gpu mode is skipped without punkray-hip next to the
 # plugin.
 import argparse, os, sys, time
@@ -124,6 +125,15 @@ for mode in args.modes.split(','):
     cam.GetPrim().GetAttribute('xformOp:translate').Set(Gf.Vec3d(0.5, 0, 6))
     moved = render(eng, st, None)
     check(moved, 'camera move', problems)
+    # L11.3c: pbrt's statistics arrive, per render (a persistent process
+    # clears them: the same frame traces the same number of camera rays).
+    s1, s2 = first[-1][1].get('statistics', {}), moved[-1][1].get('statistics', {})
+    if 'Scene' not in s1 or 'Scene' not in s2:
+        problems.append('no statistics (%s / %s)' % (sorted(s1), sorted(s2)))
+    rays1 = s1.get('Integrator', {}).get('Camera rays traced')
+    rays2 = s2.get('Integrator', {}).get('Camera rays traced')
+    if rays1 != rays2:
+        problems.append('camera rays %s then %s: statistics not per render' % (rays1, rays2))
     if moved and first and moved[0][1].get('percentDone') == 100.0 and \
             moved[0][1].get('totalClockTime', 0) >= first[-1][1].get('totalClockTime', 0):
         problems.append('camera move: stats didn\'t start over')

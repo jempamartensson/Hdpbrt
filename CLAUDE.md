@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (66 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (71 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -384,6 +384,10 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
 70. Problems to the delegate (GPUPLAN L11.3): `Warning`/`Error`/`ErrorExit` also call
    `PunkRayDisplayProblem` (stats key `problems`: unique "warning|error: msg" lines, at most
    20); ErrorExit's disconnect sends them before pbrt exits.
+71. Statistics to the delegate (GPUPLAN L11.3c): with `--display-stats`, a disconnect hook
+   (`PunkRaySetDisplayDisconnectHook`, run first in `DisconnectFromDisplayServer`) sends
+   `PrintStats` as stat `statistics` and clears them (unless `--stats`), so a persistent pbrt
+   reports each render on its own. The hook matters: the CPU integrator disconnects itself.
 
 ## Done in the 2026-11-22 session
 
@@ -509,6 +513,10 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   files that are missing, in an unsupported format or UDIM/<token> paths are reported and the
   input keeps its value (a missing file used to stop pbrt). Test:
   `hython tests/diagnostics/problems.py`.
+- Statistics (GPUPLAN L11.3c, 2026-12-01): pbrt's `statistics` text is parsed into the nested
+  `statistics.<category>.<title>` render stat. A camera-only render keeps the world, so its
+  Scene/Geometry/BVH/Memory entries come from the last full build (`_worldStatistics`,
+  `statistics_world_kept`). husk `-V3` prints them. Checked by `render_stats.py`.
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

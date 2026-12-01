@@ -484,6 +484,7 @@ Intel Arc card: they're in `HWPLAN.md` (B).
 - L13. **Nested dielectrics** (priority-based). Details below.
 - L14. **Curves with real thickness and displacement** (tube tessellation, then exact round
   curves). Details below.
+- L15. **AOVs** (render vars to pbrt channels to Houdini buffers; L11.3b builds on it). Details below.
 
 ### L2. Explicit GPU memory for discrete cards: design (2026-11-29, for Jens's OK before code)
 
@@ -1045,6 +1046,51 @@ Recommendation: A first (it gives displacement and thickness with code we alread
 hair/fur quality matters. Test: a tube's silhouette and self-shadowing match a modelled tube mesh;
 a displaced curve matches the same displacement on the tessellated mesh in Karma.
 
+### L15. AOVs: render vars to pbrt channels to Houdini buffers (added 2026-12-01)
+
+Jens, 2026-12-01: general AOVs first (option 1), then L11.3b's diagnostic AOVs on top of them.
+
+**Today:** the delegate fills only `color`, `depth`, `primId`, `instanceId` (and pbrt's alpha);
+every other render var gets its clear value. husk binds render vars by their own name (`C`, `N`,
+`albedo`...) and keeps the meaning in `aovSettings` (`sourceName`, `sourceType` raw/primvar/lpe,
+`dataType`); `driver:parameters:aov:name` names the EXR part. A render var named `C` (Houdini's
+Render Settings LOP default) is not recognised as the beauty, so **husk renders with explicit
+render vars come out black** (checked 2026-12-01, every part 0).
+
+**L15.1 Plumbing and first-hit AOVs.**
+- Delegate: classify each binding by `sourceName`/`sourceType` (falling back to `aovName`):
+  beauty (`C`, `Ci`, `color`, an LPE `C.*[LO]`), `depth`/`Pz`, ids, alpha (`A`, `alpha`),
+  and the AOVs below. Unknown ones keep their clear value and are reported once (L11.3).
+- Film: `"string punkrayaovs" [names]` on RGBFilm; requested AOVs get a packed per-pixel float
+  array (no cost when none are asked for). First-hit AOVs accumulate filter-weighted means from
+  the sample's `VisibleSurface`, like the denoiser guides: `P` (world position), `N` (world
+  shading normal), `Ng`, `albedo`, `st`/`uv`, `Z` (camera depth, nearest), `emission` at the
+  first hit. Streamed to the delegate over the display connection as named channels, like Z.
+- Wavefront and GPU: the same AOVs from the visible-surface data they already store for the
+  guides and ids (extended with P and uv where missing).
+- husk writes them as EXR parts/layers through its own driver; the viewport can show any of them
+  (Houdini's AOV menu).
+- Acceptance: `tests/diagnostics/aovs.py` renders a scene with C, N, P, albedo, depth, uv render
+  vars through husk and checks values against analytic ones (sphere normal and position), and
+  that C equals the default-color render; section 4 gets the new AOVs (`--aovs`) for
+  wavefront vs GPU.
+
+**L15.2 Diagnostic AOVs (L11.3b).** `punkray:pathDepth` (mean bounces), `punkray:nan` (fraction
+of samples with NaN/Inf radiance, dropped), `punkray:variance` (per-pixel variance of the
+mean luminance, for noise maps and later adaptive sampling), `punkray:sampleCount`. CPU time
+per pixel (`punkray:time`) on the CPU integrator only (no per-pixel clock in wavefront/GPU).
+
+**L15.3 Light-path AOVs.** Radiance split by the first scattering event and light type, as
+Karma/Cycles passes: `diffuse`, `specular`, `transmission`, `sss`, `volume`, `emission`,
+`background`, each direct/indirect; the beauty stays their sum. Mapped from Houdini's common
+LPEs (`C<RD>.*L`, `C<RS>.*L`, ...) by pattern; a general LPE engine is out of scope (check
+again after L15.3). Needs the split carried per path in all three integrators: the biggest
+part (wavefront/GPU queues carry one extra RGB per category).
+
+**Questions for Jens (defaults used until answered):** (1) Which light-path AOVs matter most
+(default: diffuse, specular, emission, transmission, direct/indirect for the first two)?
+(2) AOVs in the live viewport too, or husk only (default: both, they share the path)?
+
 ## 5. Open questions (ask Jens when the phase is reached)
 
 1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box
@@ -1143,3 +1189,4 @@ a displaced curve matches the same displacement on the tessellated mesh in Karma
 | 2026-12-01 | L11.1 | Done (pbrt patch 69) | Live stats: pbrt `--display-stats` sends stage and progress (display directive 100); the delegate's `GetRenderStats` fills Houdini's generic panel (progress bar, ETA, stage, memory, first pixel) and Karma-style keys; husk verbose callback `punkray_stats.py` (`-V 1` summary, `-V 2` progress). `tests/diagnostics/render_stats.py` passes cpu, cpu-wf, gpu incl. a camera move. Elapsed time now stops when the render is done. Next: L11.2 EXR metadata. |
 | 2026-12-01 | L11.2 | Done | EXR metadata through husk (`UsdRenderers.json` husk.metadata): version and commit, engine, spp, every `pbrt:*` setting, render time, peak memory, time to first pixel, host/CPU/user, USD file and husk command, worldToCamera/worldToNDC and clip range in Karma's conventions (equal to Karma's for the same camera). `tests/diagnostics/exr_metadata.py --karma`. Blender and pbrt's own `--outfile` EXRs not covered (pbrt already writes its own matrices). |
 | 2026-12-01 | L11.3a | Done (pbrt patch 70) | Problems surfaced: `PUNKRAY_WARN` registry (once per session, listed in the stats, count on the stage line, husk summary); pbrt warnings/errors (also fatal ones) over the stats channel. A missing texture no longer stops the render (reported, input value used); unsupported formats and UDIM paths reported instead of dropped silently. `tests/diagnostics/problems.py`. Next: L11.3b diagnostic AOVs, L11.3c scene report. |
+| 2026-12-01 | L11.3c | Done (pbrt patch 71) | pbrt statistics per render in the render stats (`statistics.<category>.<title>`, world entries kept for camera-only renders), husk -V3 prints them; `render_stats.py` checks they arrive and are per render. Suites: materials 34/8/0, linking 2/2/1, usdlux 326/328, section 4 80/80 + 80/80, camera moves pass. L11.3b moves into L15.2 (diagnostic AOVs on the general AOV path). Next: L15.1. |

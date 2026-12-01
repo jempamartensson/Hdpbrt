@@ -899,6 +899,10 @@ private:
     int _statsWidth = 0, _statsHeight = 0;
     std::string _statsEngine;
     VtDictionary _statsSettings;
+    // L11.3c: the last full render's statistics; a camera-only render (kept
+    // world) doesn't count the scene again, so its missing scene-level
+    // entries come from here.
+    mutable VtDictionary _worldStatistics;
     bool _warnedGpuFallback = false;
     int _renderCount = 0;
     GfVec2f _shutter{0.f, 0.f};
