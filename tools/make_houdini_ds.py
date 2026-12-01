@@ -144,6 +144,14 @@ GEOMETRY_SETTINGS = [
      'Nested glass and liquids: where closed dielectric objects overlap, the one with the '
      'highest priority (0 = highest) owns the overlap. Karma\'s Dielectric Priority (Karma tab) '
      'is read first.'),
+    ('primvars:pbrt:curveTessellate', 'Curves as Tubes', 'bool', False, None, 'Curves',
+     'Render these curves as real tube meshes (round, or flat strips for curves with normals): '
+     'true thickness and self-shadowing up close. Curves whose material has displacement '
+     'always become tubes.'),
+    ('primvars:pbrt:curveSides', 'Tube Sides', 'int', 8, (3, 64), 'Curves',
+     'Sides around each tube.'),
+    ('primvars:pbrt:curveSteps', 'Tube Steps', 'int', 8, (1, 64), 'Curves',
+     'Rings per curve segment along each tube.'),
 ]
 
 VALUE_TYPE = {'int': 'int', 'float': 'float', 'bool': 'bool', 'string': 'string', 'menu': 'token',

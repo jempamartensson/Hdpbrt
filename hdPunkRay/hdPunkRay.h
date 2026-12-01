@@ -361,6 +361,11 @@ bool HdPunkRay_FlattenPrimvar(const VtValue &v, int width, std::vector<float> *o
 bool HdPunkRay_FetchPrimvar(HdSceneDelegate *sd, SdfPath const &id, std::string const &name,
                          int width, HdInterpolation *interp, std::vector<float> *vals,
                          bool *unsupported = nullptr);
+// A binary PLY: positions, optional normals and uvs, triangles (meshes, and
+// curves as tubes).
+bool HdPunkRay_WritePlyFile(const std::string &path, const std::string &comment,
+                            const std::vector<GfVec3f> &p, const std::vector<GfVec3f> &n,
+                            const std::vector<GfVec2f> &uv, const std::vector<int32_t> &indices);
 // pbrt shape parameters for per-shape primvars (pbrt patch 44): `count`
 // values (x width) of each primvar in `values`, named by `names`.
 std::string HdPunkRay_ShapePrimvarParams(std::vector<std::pair<std::string, int>> const &names,
@@ -415,6 +420,9 @@ protected:
     virtual bool _CanEmit() const { return false; }
     // Displaced by the material's displacement (meshes with uvs).
     virtual bool _CanDisplace() const { return false; }
+    // Called first when the scene is written, with whether the material asks
+    // for displacement (curves then become tube meshes). With _mutex held.
+    virtual void _PrepareWrite(bool displaced) const {}
     // A file of `width` floats per pbrt vertex of primvar `name` for
     // displacement graphs ("" when the prim lacks it). Called with _mutex held.
     virtual std::string _PrimvarFile(std::string const &name, int width) const { return {}; }
@@ -548,17 +556,36 @@ protected:
                                             std::set<std::string> *found) const override;
     HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override { return bits; }
     void _InitRepr(TfToken const &reprToken, HdDirtyBits *dirtyBits) override {}
+    // GPUPLAN L14 A: as tube meshes (pbrt:curveTessellate, or a displaced
+    // material) they displace like meshes and take per-vertex primvars.
+    void _PrepareWrite(bool displaced) const override;
+    bool _CanDisplace() const override { return _tubes; }
+    std::string _PrimvarFile(std::string const &name, int width) const override;
 
 private:
     void _BuildShapes(HdSceneDelegate *sceneDelegate);
+    std::string _TubePly() const;  // writes the tube mesh once; "" if empty
     std::vector<std::string> _shapes;  // one pbrt curve per USD curve, object space
-    // Per pbrt curve, for shape primvars: its USD curve, the point index of
-    // each of its vertices and its Bezier segment count.
+    // Per pbrt curve, for shape primvars and tubes: its USD curve, the point
+    // index of each of its vertices, its Bezier/B-spline segment count, its
+    // control points, widths through the same basis, and (ribbons) normals
+    // at the segment boundaries.
     struct _CurveShape {
         size_t curve = 0;
         std::vector<int> points;
         int segments = 0;
+        std::vector<GfVec3f> cp;
+        std::vector<float> widths;
+        std::vector<GfVec3f> normals;
+        bool bspline = false;
     };
+    bool _tessellate = false;  // primvar pbrt:curveTessellate
+    int _tubeSides = 8, _tubeSteps = 8;  // pbrt:curveSides, pbrt:curveSteps
+    mutable bool _tubes = false;  // this write uses tubes (_PrepareWrite)
+    mutable std::string _tubePlyPath;
+    // Per tube vertex: its pbrt curve and parameter (segment + t), for primvars.
+    mutable std::vector<std::pair<int, float>> _tubeVertex;
+    mutable std::map<std::string, std::string> _tubePvFiles;
     std::vector<_CurveShape> _curveShapes;
     size_t _numPoints = 0, _numCurves = 0;
     TfToken _curveType, _curveBasis, _curveWrap;

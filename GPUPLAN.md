@@ -932,6 +932,26 @@ film's pixel layout are new. AOVs (albedo, normal, ids) come from the existing f
 - Check first what Karma's bake (Houdini 22 "Karma Bake" LOP/ROP) calls its settings, so Houdini
   scenes made for Karma bake the same way. Don't guess the names.
 
+**Karma's bake, as Houdini 22 writes it** (read 2026-12-01 from `$HFS/houdini/python3.13libs/husd/karmatexturebaker.py`,
+the Karma Bake LOP's script): a RenderSettings prim per UDIM tile (`primpath` with `<UDIM>`,
+products' `productName` with `<UDIM>`; tiles from the bake mesh's uvs, face by face:
+1001 + 10 floor(v) + floor(u)), camera `/__HoudiniTextureBakeCamera` framed on the mesh (unused
+by the bake itself), and on the settings prim: `karma:global:bake_mode` (`single`: the low mesh
+itself; `trace`: rays from the low mesh (or cage) onto the high meshes; `uvmatch`), `bake_low`,
+`bake_high`, `bake_cage`, `bake_cagemode` (`cagetopology`, `cageuv`), `bake_uv` (primvar, default
+`st`), `bake_udim`, `bake_use_lighting`, `bake_use_mikkt`, `bake_trace_bias(_opt/_attr/_tex)`,
+`bake_trace_max(...)`, `bake_trace_skew_tex`, `bake_pbox_*`, per-map `bake_<oc|th|cv|cu|eg|rn>_*`
+(occlusion, thickness, cavity, curvature, edge, rounded-edge normal), `disableMotionBlur`;
+low/cage meshes hidden with `primvars:karma:object:rendervisibility` "". Outputs are render vars:
+`Nt` (tangent-space normal), `Ds`, `Vd`, `Vdt`, `Oc`, ..., `P` (`__bake_P`), `N`, `Ng`, shader
+exports (`export_base_color`, ...) and, with lighting, LPEs `C.*[LO]`, `C<RD>.*L`, `C<RD>L`,
+`C<RD>.+L`. Plan: Punk Ray reads these `karma:global:bake_*` settings itself (as it reads
+Karma's dielectric priority), so a Karma Bake LOP scene bakes through husk with `-R
+HdPunkRayRendererPlugin`; `pbrt:bake:*` names only for what Karma lacks.
+
+**Jens, 2026-12-01:** all bakes, in the order beauty + lighting only, then albedo / normals / AO,
+then high-to-low; UDIMs from the start.
+
 **Done when:** a lit test object baked to a texture and re-rendered with that texture as an
 emission-only material matches the normal render's diffuse within noise (CPU and GPU); baked
 tangent-space normals of a high-res sphere onto a low-res one match the analytic normals;
@@ -1100,8 +1120,8 @@ part (wavefront/GPU queues carry one extra RGB per category).
 3. **H3.6:** are deformation-blurred meshes common enough in production to optimize now (one BVH
    per time segment), or is the custom-primitive version enough?
 4. ~~**L10-L14 order**~~: answered 2026-12-01: L11, L13, L14 A, L10, L12 (the suggested order).
-5. **L10:** which bakes matter most (beauty, lighting only, albedo, normals high-to-low, AO)?
-   Single UV tile first, or UDIMs from the start?
+5. ~~**L10:** which bakes, UDIMs?~~ answered 2026-12-01: all, in the order beauty + lighting,
+   utility maps, high-to-low; UDIMs from the start.
 6. **L12:** what is it for in practice (surface colour from a sim's fields, points as a
    point-cloud lookup)? That decides k-NN vs radius queries and how much GPU work it's worth.
 7. **L14:** is displacement on curves the main need (then A), or thick round hair/fur (then B)?
@@ -1194,3 +1214,4 @@ part (wavefront/GPU queues carry one extra RGB per category).
 | 2026-12-01 | L15.2 | Done (pbrt patch 73) | Diagnostic AOVs as render vars (sourceName `punkray:pathDepth`, `punkray:nan`, `punkray:variance`, `punkray:sampleCount`, `punkray:time`), CPU, wavefront and GPU (time CPU only, warned otherwise). NaN/Inf samples are now dropped by the film for every integrator. The variance is the independent-sample estimate (matches the measured noise within 4 % with the independent sampler; zsobol's real error is lower). `aovs.py` checks all of them. L11.3b is covered by this. Next: L15.3 light-path AOVs. |
 | 2026-12-01 | L15.3 | Done (pbrt patch 74) | Light-path AOVs: emission, background, diffuse, specular, diffuse transmission, transmission, volume, each direct/indirect, as raw `punkray:*` render vars or common LPEs (`C<RD>.*[LO]`, `C<RG>L`, `C<TS>.+L`, `CV.*L`, `CO`, `C[LO]`); other LPEs reported. Split at the first scattering vertex by the diffuse lobes' share of f per wavelength (exact, sums to the beauty); volpath and wavefront (shadow-ray light filed after tracing; aggregates unchanged). `tests/diagnostics/lpe_aovs.py`: buckets sum to the beauty within 8e-4 of the peak, direct + indirect = combined to 5e-7, zeros where a material has no such lobe; a second scene (Houdini's sample cloud VDB over a floor) fills volume direct/indirect and sums too; cpu / cpu-wf / gpu. Defaults used for Jens's open question (1); sss isn't its own AOV (diffuse transmission, as Cycles folds it into diffuse). Not yet: viewport AOV menu (needs the GUI). |
 | 2026-12-01 | L13 | Done (pbrt patch 75) | Priority-based nested dielectrics as Karma's Dielectric Priority (`karma:object:dielectricpriority`, `pbrt:dielectricPriority` fallback; 0 = highest; in a scene with any priority, unset dielectrics are 0). Per-path stack of up to 4 objects (id, priority, IOR, interior medium): false interfaces are passed without a vertex, real ones refract by the IOR ratio, the interior medium follows the winning object (coloured water inside glass). Volpath, wavefront and GPU (per-pixel-sample stack, only allocated for nested scenes). pbrt test (analytic spheres): nested = a single water/glass interface reference exactly on CPU (identical sample paths, with or without the water medium), noise-level on wavefront/GPU with media; naive 10x off. `tests/nested/nested_dielectrics.py` (husk; glass shell mesh, OpenPBR coloured water overlapping the wall, only the water's priority set): nested vs reference block mean 0.0005-0.0012, naive 0.0071, cpu / cpu-wf / gpu. Shadow rays stay blocked by nested dielectrics (as by any dielectric). Found, not fixed (upstream pbrt, changes texture filtering only): `ReverseOrientation` flips a surface's normal but not dndu/dndv, so ray differentials refracted through a reversed surface are wrong (blurrier textures behind it); meshes with reversed winding aren't affected. Next: L14 A. |
+| 2026-12-01 | L14 A | Done (delegate only) | Curves as tube meshes: `pbrt:curveTessellate` (constant primvar, `pbrt_curveTessellate` SOP), automatic when the material displaces. `curves.cpp` sweeps each pbrt curve (bezier/bspline segments, widths through the same basis) with a rotation-minimizing frame (double reflection): `pbrt:curveSides` (8) around, `pbrt:curveSteps` (8) rings per segment, normals tilted by the taper, caps on open ends, flat strips for curves with authored normals; uvs u around, v along. Written as a PLY plymesh, so displacement (scalar, vector, graphs, dicing), primvars (vertex/varying/uniform/constant evaluated per tube vertex) and GPU hardware triangles work unchanged. `tests/curves/tube_curves.py` (ortho, cpu / cpu-wf / gpu): tube width = native curve = modelled mesh, displaced 0.05 adds exactly 2 x 0.05, tube shading = modelled mesh (mean 0.0019), bspline displayColor red to blue, taper 32 -> 13 px. Not yet: B (exact round curves), deformation blur (curves have none either way; transform blur works), Karma comparison of a displaced curve. Next: L10. |

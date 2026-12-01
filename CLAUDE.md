@@ -913,6 +913,15 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `tools/vdb2nvdb.cpp` -> `punkray_vdb2nvdb` next to pbrt (Houdini flavor, needs
   `-DPBRT_SOURCE`; Blender's install links to it). The interface box must face outward.
   Test: `tests/volume_scene.usda` (uses Houdini's sample cloud.vdb from /opt/hfs22.0.508).
+- Curves as tubes (GPUPLAN L14 A, 2026-12-01, delegate only): `pbrt:curveTessellate` (or a
+  displacing material) makes `HdPunkRayBasisCurves` write one PLY tube mesh instead of pbrt
+  `curve` shapes. `HdPunkRayGeom::Write` calls the virtual `_PrepareWrite(displaced)` first (it sets
+  `_tubes`; `_CanDisplace` returns it), then `_TubePly` sweeps each `_CurveShape` (control points,
+  widths through the basis, ribbon normals) with a double-reflection RMF, `pbrt:curveSides` x
+  `pbrt:curveSteps`, caps; `_tubeVertex` (curve, segment + t) lets `_PrimvarFile` evaluate primvars
+  per tube vertex. `HdPunkRay_WritePlyFile` (mesh.cpp) is shared. Test:
+  `hython tests/curves/tube_curves.py --mode cpu|cpu-wf|gpu` (widths are measured with the
+  filter's ~3 px coverage, so the displaced check compares against the measured tube).
 - Curves, points and subdivision (done 2026-11-22): `curves.cpp`, `points.cpp`,
   `subdiv.cpp`. All geometry rprims share `HdPunkRayGeom` (`geom.cpp`: transform samples,
   visibility, display color, instancing, and `Write()` with material, motion keys and

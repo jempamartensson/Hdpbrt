@@ -487,8 +487,14 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                 os << mat.textures;
         }
     }
-    // Per-vertex primvars for "punkrayprimvar" textures (meshes only; other
-    // shapes give _PrimvarFile nothing and the textures their defaults).
+    // True displacement (pbrt patch 39), diced in screen space. Curves become
+    // tube meshes for it (GPUPLAN L14 A), before their primvars are asked for.
+    const bool displaced = (!mat.displacementTexture.empty() || !mat.displacementGraph.empty()) &&
+                           ctx.dicePixel > 0 &&
+                           _delegate->GetSetting<bool>(HdPunkRaySettingsTokens->displacement, true);
+    _PrepareWrite(displaced);
+    // Per-vertex primvars for "punkrayprimvar" textures (meshes and tubes;
+    // other shapes give _PrimvarFile nothing and the textures their defaults).
     // name, width -> file; the displacement graph's are added below.
     std::vector<std::pair<std::pair<std::string, int>, std::string>> pvFiles;
     auto addPrimvar = [&](const std::string &name, int width) -> bool {
@@ -590,10 +596,6 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         extra << " \"texture alpha\" " << HdPunkRay_Quote(mat.opacityTexture);
     else if (alpha < 0.999f)
         extra << " \"float alpha\" " << std::max(alpha, 0.f);
-    // True displacement (pbrt patch 39), diced in screen space.
-    const bool displaced = (!mat.displacementTexture.empty() || !mat.displacementGraph.empty()) &&
-                           ctx.dicePixel > 0 &&
-                           _delegate->GetSetting<bool>(HdPunkRaySettingsTokens->displacement, true);
     if (displaced && !_CanDisplace()) {
         if (!_warnedNoUV) {
             _warnedNoUV = true;

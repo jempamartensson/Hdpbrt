@@ -4,6 +4,12 @@
 // bezier map directly; catmullRom and linear curves are converted to bezier
 // segments. pbrt has one start and one end width per curve, so per-vertex
 // widths become a taper from the first to the last width.
+// GPUPLAN L14 A: with pbrt:curveTessellate (or a displaced material) the
+// curves are swept into one triangle mesh instead: round tubes (pbrt:curveSides
+// around, pbrt:curveSteps per segment, rotation-minimizing frames, the widths
+// through the curve basis, capped ends) or, for curves with normals, flat
+// strips; u around, v along each curve. Then they displace, dice and read
+// per-vertex primvars like meshes.
 #include "hdPunkRay.h"
 
 #include "pxr/imaging/hd/basisCurvesTopology.h"
@@ -11,9 +17,17 @@
 #include "pxr/imaging/hd/renderIndex.h"
 #include "pxr/imaging/hd/tokens.h"
 
+#include <cmath>
 #include <cstdio>
 
 PXR_NAMESPACE_OPEN_SCOPE
+
+TF_DEFINE_PRIVATE_TOKENS(_tokens, ((pbrtCurveTessellate, "pbrt:curveTessellate"))
+                         ((pbrtCurveTessellateSop, "pbrt_curveTessellate"))
+                         ((pbrtCurveSides, "pbrt:curveSides"))
+                         ((pbrtCurveSidesSop, "pbrt_curveSides"))
+                         ((pbrtCurveSteps, "pbrt:curveSteps"))
+                         ((pbrtCurveStepsSop, "pbrt_curveSteps")));
 
 HdPunkRayCurves::HdPunkRayCurves(SdfPath const &id, HdPunkRayRenderDelegate *delegate)
     : HdBasisCurves(id), HdPunkRayGeom(delegate)
@@ -148,6 +162,35 @@ _PbrtCurve _Convert(std::vector<GfVec3f> p, TfToken const &type, TfToken const &
     return c;
 }
 
+// A curve's value and derivative at segment `seg`, parameter t in [0, 1]:
+// cubic Bezier (control points 3 seg .. 3 seg + 3) or uniform cubic B-spline
+// (seg .. seg + 3), as pbrt evaluates them.
+template <typename T>
+T _Eval(const std::vector<T> &cp, bool bspline, int seg, float t, T *d = nullptr)
+{
+    const float s = 1 - t;
+    if (bspline) {
+        const T &p0 = cp[seg], &p1 = cp[seg + 1], &p2 = cp[seg + 2], &p3 = cp[seg + 3];
+        if (d)
+            *d = (p0 * (-3 * s * s) + p1 * (9 * t * t - 12 * t) +
+                  p2 * (-9 * t * t + 6 * t + 3) + p3 * (3 * t * t)) / 6.f;
+        return (p0 * (s * s * s) + p1 * (3 * t * t * t - 6 * t * t + 4) +
+                p2 * (-3 * t * t * t + 3 * t * t + 3 * t + 1) + p3 * (t * t * t)) / 6.f;
+    }
+    const T &p0 = cp[3 * seg], &p1 = cp[3 * seg + 1], &p2 = cp[3 * seg + 2],
+            &p3 = cp[3 * seg + 3];
+    if (d)
+        *d = ((p1 - p0) * (s * s) + (p2 - p1) * (2 * s * t) + (p3 - p2) * (t * t)) * 3.f;
+    return p0 * (s * s * s) + p1 * (3 * s * s * t) + p2 * (3 * s * t * t) + p3 * (t * t * t);
+}
+
+// Any unit vector perpendicular to unit t.
+GfVec3f _Perpendicular(const GfVec3f &t)
+{
+    const GfVec3f a = std::fabs(t[0]) < 0.9f ? GfVec3f(1, 0, 0) : GfVec3f(0, 1, 0);
+    return GfGetNormalized(a - t * GfDot(a, t));
+}
+
 std::string _Floats(const char *type, const char *name, const float *v, size_t n)
 {
     std::string s = std::string(" \"") + type + " " + name + "\" [";
@@ -218,6 +261,10 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
         };
         const float w0 = vertexValue(widths, 0, 1.f);
         const float w1 = vertexValue(widths, size_t(count - 1), 1.f);
+        // Widths through the same basis as the points (for tubes).
+        std::vector<GfVec3f> wv(count);
+        for (int k = 0; k < count; ++k)
+            wv[k] = GfVec3f(vertexValue(widths, size_t(k), 1.f), 0, 0);
         vtx += count;
         if (!ok)
             continue;
@@ -225,6 +272,8 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
                                 topo.GetCurveWrap());
         if (c.cp.size() < 4)
             continue;
+        _PbrtCurve cw = _Convert(std::move(wv), topo.GetCurveType(), topo.GetCurveBasis(),
+                                 topo.GetCurveWrap());
         std::string s = "Shape \"curve\" \"string basis\" ";
         s += c.bspline ? "\"bspline\"" : "\"bezier\"";
         s += _Floats("point3", "P", c.cp.front().data(), c.cp.size() * 3);
@@ -232,6 +281,7 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
         snprintf(wbuf, sizeof(wbuf), " \"float width0\" %.7g \"float width1\" %.7g",
                  std::max(w0, 0.f), std::max(w1, 0.f));
         s += wbuf;
+        std::vector<GfVec3f> ribbonNormals;
         if (!normals.empty()) {
             // Ribbon: one normal per segment boundary, picked from the curve's
             // vertices at the matching fraction of its length.
@@ -244,6 +294,7 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
             }
             s += " \"string type\" \"ribbon\"";
             s += _Floats("normal", "N", nb.front().data(), nb.size() * 3);
+            ribbonNormals = std::move(nb);
         } else {
             s += " \"string type\" \"cylinder\"";
         }
@@ -252,10 +303,41 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
         cs.curve = ci;
         cs.points = std::move(pis);
         cs.segments = int(c.bspline ? c.cp.size() - 3 : (c.cp.size() - 1) / 3);
+        cs.cp = std::move(c.cp);
+        cs.bspline = c.bspline;
+        cs.widths.resize(cs.cp.size(), std::max(w0, 0.f));
+        if (cw.cp.size() == cs.cp.size())
+            for (size_t k = 0; k < cs.cp.size(); ++k)
+                cs.widths[k] = std::max(cw.cp[k][0], 0.f);
+        cs.normals = std::move(ribbonNormals);
         curveShapes.push_back(std::move(cs));
     }
+    // GPUPLAN L14 A: tube settings (constant primvars).
+    auto scalar = [&](TfToken const &a, TfToken const &b, float fallback) {
+        HdPunkRayPrimvar v = HdPunkRay_FindPrimvar(sd, id, {a, b});
+        if (!v.valid)
+            return fallback;
+        if (v.value.IsHolding<bool>())
+            return v.value.UncheckedGet<bool>() ? 1.f : 0.f;
+        if (v.value.IsHolding<VtBoolArray>() && !v.value.UncheckedGet<VtBoolArray>().empty())
+            return v.value.UncheckedGet<VtBoolArray>()[0] ? 1.f : 0.f;
+        std::vector<float> f;
+        return HdPunkRay_FlattenPrimvar(v.value, 1, &f) && !f.empty() ? f[0] : fallback;
+    };
+    const bool tessellate =
+        scalar(_tokens->pbrtCurveTessellate, _tokens->pbrtCurveTessellateSop, 0.f) > 0.5f;
+    const int sides = int(std::lround(
+        scalar(_tokens->pbrtCurveSides, _tokens->pbrtCurveSidesSop, 8.f)));
+    const int steps = int(std::lround(
+        scalar(_tokens->pbrtCurveSteps, _tokens->pbrtCurveStepsSop, 8.f)));
 
     std::lock_guard<std::mutex> lock(_mutex);
+    _tessellate = tessellate;
+    _tubeSides = std::min(std::max(sides, 3), 64);
+    _tubeSteps = std::min(std::max(steps, 1), 64);
+    _tubePlyPath.clear();
+    _tubeVertex.clear();
+    _tubePvFiles.clear();
     _shapes = std::move(shapes);
     _curveShapes = std::move(curveShapes);
     _numPoints = points.size();
@@ -267,10 +349,257 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
 
 std::string HdPunkRayCurves::_Shapes(std::string const &extra) const
 {
+    if (_tubes) {
+        const std::string ply = _TubePly();
+        return ply.empty() ? std::string()
+                           : "Shape \"plymesh\" \"string filename\" " + HdPunkRay_Quote(ply) +
+                                 extra + "\n";
+    }
     std::string out;
     for (size_t i = 0; i < _shapes.size(); ++i)
         out += _shapes[i] + extra + _ShapePv(i) + "\n";
     return out;
+}
+
+void HdPunkRayCurves::_PrepareWrite(bool displaced) const
+{
+    _tubes = _tessellate || displaced;
+}
+
+// GPUPLAN L14 A: every curve swept into one mesh (see the top of the file).
+std::string HdPunkRayCurves::_TubePly() const
+{
+    if (!_tubePlyPath.empty() || _curveShapes.empty())
+        return _tubePlyPath;
+    std::vector<GfVec3f> P, N;
+    std::vector<GfVec2f> UV;
+    std::vector<int32_t> idx;
+    std::vector<std::pair<int, float>> vtx;
+    const int sides = _tubeSides, steps = _tubeSteps;
+    for (size_t ci = 0; ci < _curveShapes.size(); ++ci) {
+        const _CurveShape &cs = _curveShapes[ci];
+        const int segs = cs.segments;
+        if (segs <= 0)
+            continue;
+        const bool strip = !cs.normals.empty();
+        const int rings = segs * steps + 1;
+        // Ring centres, tangents, radii and their slopes along the curve.
+        std::vector<GfVec3f> x(rings), t(rings);
+        std::vector<float> r(rings), dr(rings), param(rings);
+        for (int i = 0; i < rings; ++i) {
+            const int seg = std::min(i / steps, segs - 1);
+            const float u = float(i - seg * steps) / float(steps);
+            GfVec3f d;
+            float dw;
+            x[i] = _Eval(cs.cp, cs.bspline, seg, u, &d);
+            r[i] = 0.5f * _Eval(cs.widths, cs.bspline, seg, u, &dw);
+            const float len = float(d.GetLength());
+            t[i] = len > 0 ? d / len : (i ? t[i - 1] : GfVec3f(0, 0, 1));
+            dr[i] = len > 0 ? 0.5f * dw / len : 0.f;
+            param[i] = float(seg) + u;
+        }
+        // Rotation-minimizing frames (double reflection, Wang et al. 2008).
+        std::vector<GfVec3f> nrm(rings);
+        nrm[0] = _Perpendicular(t[0]);
+        for (int i = 0; i + 1 < rings; ++i) {
+            const GfVec3f v1 = x[i + 1] - x[i];
+            const float c1 = GfDot(v1, v1);
+            GfVec3f rl = nrm[i], tl = t[i];
+            if (c1 > 1e-20f) {
+                rl -= v1 * (2.f / c1 * GfDot(v1, nrm[i]));
+                tl -= v1 * (2.f / c1 * GfDot(v1, t[i]));
+            }
+            const GfVec3f v2 = t[i + 1] - tl;
+            const float c2 = GfDot(v2, v2);
+            GfVec3f n = c2 > 1e-20f ? rl - v2 * (2.f / c2 * GfDot(v2, rl)) : rl;
+            n -= t[i + 1] * GfDot(n, t[i + 1]);
+            nrm[i + 1] = n.GetLength() > 1e-12 ? GfGetNormalized(n) : _Perpendicular(t[i + 1]);
+        }
+        const int first = int(P.size());
+        const int perRing = strip ? 2 : sides + 1;  // the seam is doubled for uvs
+        for (int i = 0; i < rings; ++i) {
+            const float v = float(i) / float(rings - 1);
+            if (strip) {
+                // Ribbon: across the curve, facing the authored normal.
+                const int seg = std::min(i / steps, segs - 1);
+                const float f = float(i - seg * steps) / float(steps);
+                GfVec3f n = cs.normals[std::min<size_t>(seg, cs.normals.size() - 1)] * (1 - f) +
+                            cs.normals[std::min<size_t>(seg + 1, cs.normals.size() - 1)] * f;
+                n -= t[i] * GfDot(n, t[i]);
+                n = n.GetLength() > 1e-12 ? GfGetNormalized(n) : nrm[i];
+                const GfVec3f b = GfCross(t[i], n);
+                for (int k = 0; k < 2; ++k) {
+                    P.push_back(x[i] + b * (k ? r[i] : -r[i]));
+                    N.push_back(n);
+                    UV.push_back(GfVec2f(float(k), v));
+                    vtx.push_back({int(ci), param[i]});
+                }
+                continue;
+            }
+            const GfVec3f b = GfCross(t[i], nrm[i]);
+            for (int k = 0; k <= sides; ++k) {
+                const float a = 2.f * float(M_PI) * float(k) / float(sides);
+                const GfVec3f radial = nrm[i] * std::cos(a) + b * std::sin(a);
+                P.push_back(x[i] + radial * r[i]);
+                // Tapered tubes lean their normals back along the curve.
+                N.push_back(GfGetNormalized(radial - t[i] * dr[i]));
+                UV.push_back(GfVec2f(float(k) / float(sides), v));
+                vtx.push_back({int(ci), param[i]});
+            }
+        }
+        for (int i = 0; i + 1 < rings; ++i)
+            for (int k = 0; k + 1 < perRing; ++k) {
+                const int a = first + i * perRing + k, b = a + 1, c = a + perRing,
+                          d = c + 1;
+                idx.insert(idx.end(), {a, b, d, a, d, c});
+            }
+        // Caps on the ends of tubes (periodic curves come back to the start).
+        const bool closed = (x.front() - x.back()).GetLength() < 1e-6f * (1 + r.front());
+        if (!strip && !closed)
+            for (int end = 0; end < 2; ++end) {
+                const int i = end ? rings - 1 : 0;
+                if (r[i] <= 0)
+                    continue;
+                const GfVec3f n = end ? t[i] : -t[i];
+                const int c = int(P.size());
+                P.push_back(x[i]);
+                N.push_back(n);
+                UV.push_back(GfVec2f(0.5f, end ? 1.f : 0.f));
+                vtx.push_back({int(ci), param[i]});
+                for (int k = 0; k <= sides; ++k) {
+                    P.push_back(P[first + i * perRing + k]);
+                    N.push_back(n);
+                    UV.push_back(GfVec2f(float(k) / float(sides), end ? 1.f : 0.f));
+                    vtx.push_back({int(ci), param[i]});
+                }
+                for (int k = 0; k < sides; ++k) {
+                    // Facing out of the end: the ring runs counterclockwise
+                    // around t, so the start cap reverses it.
+                    if (end)
+                        idx.insert(idx.end(), {c, c + 1 + k, c + 2 + k});
+                    else
+                        idx.insert(idx.end(), {c, c + 2 + k, c + 1 + k});
+                }
+            }
+    }
+    if (idx.empty())
+        return _tubePlyPath;
+    const std::string path = _delegate->NewTempPath("tubes", ".ply");
+    if (!HdPunkRay_WritePlyFile(path, GetId().GetString(), P, N, UV, idx)) {
+        PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
+        return _tubePlyPath;
+    }
+    _tubeVertex = std::move(vtx);
+    _tubePlyPath = path;
+    return _tubePlyPath;
+}
+
+// Per tube vertex values of primvar `name`: vertex (and varying with one
+// value per point) through the curve basis at the vertex's parameter; varying
+// per segment boundary linearly; uniform per curve; constant.
+std::string HdPunkRayCurves::_PrimvarFile(std::string const &name, int width) const
+{
+    if (!_tubes || _TubePly().empty())
+        return {};
+    const std::string key = name + "#" + std::to_string(width);
+    if (auto it = _tubePvFiles.find(key); it != _tubePvFiles.end())
+        return it->second;
+    std::string &file = _tubePvFiles[key];
+    HdInterpolation interp = HdInterpolationConstant;
+    std::vector<float> vals;
+    if (!_sd || !HdPunkRay_FetchPrimvar(_sd, GetId(), name, width, &interp, &vals) ||
+        vals.size() < size_t(width))
+        return file;
+    const size_t count = vals.size() / width;
+    // Per pbrt curve: control values (three channels at a time) or a constant.
+    std::vector<std::vector<std::vector<GfVec3f>>> cps(_curveShapes.size());
+    std::vector<int> bspline(_curveShapes.size(), 0);
+    const bool perPoint = (interp == HdInterpolationVertex || interp == HdInterpolationVarying) &&
+                          count == _numPoints;
+    if (perPoint)
+        for (size_t ci = 0; ci < _curveShapes.size(); ++ci) {
+            const _CurveShape &cs = _curveShapes[ci];
+            for (int c0 = 0; c0 < width; c0 += 3) {
+                std::vector<GfVec3f> p(cs.points.size());
+                for (size_t k = 0; k < cs.points.size(); ++k)
+                    for (int j = 0; j < 3; ++j)
+                        p[k][j] = c0 + j < width ? vals[size_t(cs.points[k]) * width + c0 + j]
+                                                 : 0.f;
+                _PbrtCurve c = _Convert(std::move(p), _curveType, _curveBasis, _curveWrap);
+                bspline[ci] = c.bspline;
+                cps[ci].push_back(std::move(c.cp));
+            }
+        }
+    // Varying with USD's per-curve counts (see _ShapePrimvars): where each
+    // curve's values start.
+    std::vector<size_t> varyingStart;
+    if (interp == HdInterpolationVarying && !perPoint) {
+        const bool periodic = _curveWrap == HdTokens->periodic;
+        const bool linear = _curveType == HdTokens->linear;
+        const bool bezier = _curveBasis == HdTokens->bezier;
+        std::vector<size_t> perCurve(_numCurves, 0);
+        for (const _CurveShape &cs : _curveShapes) {
+            const size_t n = cs.points.size();
+            perCurve[cs.curve] = linear ? n
+                                 : periodic ? (bezier ? n / 3 : n)
+                                 : bezier ? (n >= 4 ? (n - 4) / 3 + 2 : n)
+                                          : (n >= 2 ? n - 2 : n);
+        }
+        varyingStart.resize(_numCurves + 1, 0);
+        for (size_t c = 0; c < _numCurves; ++c)
+            varyingStart[c + 1] = varyingStart[c] + perCurve[c];
+        if (varyingStart.back() != count)
+            varyingStart.clear();  // not USD's layout: the first value (below)
+    }
+    std::vector<float> out(_tubeVertex.size() * width, 0.f);
+    for (size_t v = 0; v < _tubeVertex.size(); ++v) {
+        const int ci = _tubeVertex[v].first;
+        const _CurveShape &cs = _curveShapes[ci];
+        const float pr = _tubeVertex[v].second;
+        const int seg = std::min(int(pr), std::max(cs.segments - 1, 0));
+        const float t = pr - float(seg);
+        float *o = &out[v * width];
+        if (perPoint && !cps[ci].empty()) {
+            for (int c0 = 0, g = 0; c0 < width; c0 += 3, ++g) {
+                const std::vector<GfVec3f> &cp = cps[ci][g];
+                const int nseg = bspline[ci] ? int(cp.size()) - 3 : (int(cp.size()) - 1) / 3;
+                if (nseg <= 0)
+                    continue;
+                const GfVec3f e = _Eval(cp, bool(bspline[ci]), std::min(seg, nseg - 1), t);
+                for (int j = 0; j < 3 && c0 + j < width; ++j)
+                    o[c0 + j] = e[j];
+            }
+        } else if (!varyingStart.empty()) {
+            // Linear along the curve over its values (periodic: back to the first).
+            const size_t a = varyingStart[cs.curve], n = varyingStart[cs.curve + 1] - a;
+            if (n == 0)
+                continue;
+            const bool periodic = _curveWrap == HdTokens->periodic;
+            const float x = cs.segments > 0 ? pr / float(cs.segments) * float(periodic ? n : n - 1)
+                                            : 0.f;
+            const size_t i0 = std::min(size_t(x), n - 1);
+            const size_t i1 = periodic ? (i0 + 1) % n : std::min(i0 + 1, n - 1);
+            const float f = std::min(std::max(x - float(i0), 0.f), 1.f);
+            for (int k = 0; k < width; ++k)
+                o[k] = vals[(a + i0) * width + k] * (1 - f) + vals[(a + i1) * width + k] * f;
+        } else {
+            const size_t e = (interp == HdInterpolationUniform && count == _numCurves)
+                                 ? cs.curve
+                                 : 0;
+            for (int k = 0; k < width; ++k)
+                o[k] = vals[e * width + k];
+        }
+    }
+    const std::string path = _delegate->NewTempPath("primvar", ".raw");
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f || fwrite(out.data(), sizeof(float), out.size(), f) != out.size()) {
+        if (f)
+            fclose(f);
+        return file;
+    }
+    fclose(f);
+    file = path;
+    return file;
 }
 
 // Per pbrt curve: each primvar's values at its Bezier segment boundaries

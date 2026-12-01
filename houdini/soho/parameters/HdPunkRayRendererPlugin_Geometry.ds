@@ -85,4 +85,107 @@
         disablewhen "{ xn__primvarspbrtdicingMaxTriangles_control_02be == block } { xn__primvarspbrtdicingMaxTriangles_control_02be == none }"
     }
 
+    parm {
+        name    "xn__primvarspbrtdielectricPriority_control_02be"
+        label   "Dielectric Priority"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__primvarspbrtdielectricPriority_zpbe"
+        label   "Dielectric Priority"
+        type    integer
+        size    1
+        default { 0 }
+        range   { 0 16 }
+        help    "Nested glass and liquids: where closed dielectric objects overlap, the one with the highest priority (0 = highest) owns the overlap. Karma's Dielectric Priority (Karma tab) is read first."
+        parmtag { "spare_category" "Shading" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ xn__primvarspbrtdielectricPriority_control_02be == block } { xn__primvarspbrtdielectricPriority_control_02be == none }"
+    }
+
+    parm {
+        name    "xn__primvarspbrtcurveTessellate_control_4xbe"
+        label   "Curves as Tubes"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'bool')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__primvarspbrtcurveTessellate_3kbe"
+        label   "Curves as Tubes"
+        type    toggle
+        size    1
+        default { 0 }
+        help    "Render these curves as real tube meshes (round, or flat strips for curves with normals): true thickness and self-shadowing up close. Curves whose material has displacement always become tubes."
+        parmtag { "spare_category" "Curves" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+        disablewhen "{ xn__primvarspbrtcurveTessellate_control_4xbe == block } { xn__primvarspbrtcurveTessellate_control_4xbe == none }"
+    }
+
+    parm {
+        name    "xn__primvarspbrtcurveSides_control_zpbe"
+        label   "Tube Sides"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__primvarspbrtcurveSides_ycbe"
+        label   "Tube Sides"
+        type    integer
+        size    1
+        default { 8 }
+        range   { 3 64 }
+        help    "Sides around each tube."
+        parmtag { "spare_category" "Curves" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ xn__primvarspbrtcurveSides_control_zpbe == block } { xn__primvarspbrtcurveSides_control_zpbe == none }"
+    }
+
+    parm {
+        name    "xn__primvarspbrtcurveSteps_control_zpbe"
+        label   "Tube Steps"
+        type    string
+        default { "none" }
+        menujoin {
+            [ "import loputils" ]
+            [ "return loputils.createEditPropertiesControlMenu(kwargs, 'int')" ]
+            language python
+        }
+        parmtag { "sidefx::look" "icon" }
+    }
+    parm {
+        name    "xn__primvarspbrtcurveSteps_ycbe"
+        label   "Tube Steps"
+        type    integer
+        size    1
+        default { 8 }
+        range   { 1 64 }
+        help    "Rings per curve segment along each tube."
+        parmtag { "spare_category" "Curves" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "int" }
+        disablewhen "{ xn__primvarspbrtcurveSteps_control_zpbe == block } { xn__primvarspbrtcurveSteps_control_zpbe == none }"
+    }
+
 }

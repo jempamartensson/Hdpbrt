@@ -111,7 +111,7 @@ void HdPunkRayMesh::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *renderPa
 }
 
 // Write a binary PLY (positions, optional normals and uvs, triangles).
-static bool _WritePlyFile(const std::string &path, const std::string &comment,
+bool HdPunkRay_WritePlyFile(const std::string &path, const std::string &comment,
                           const std::vector<GfVec3f> &p, const std::vector<GfVec3f> &n,
                           const std::vector<GfVec2f> &uv, const std::vector<int32_t> &indices)
 {
@@ -374,7 +374,7 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
     size_t writtenTris = 0;
     if (!tris.empty()) {
         path = _delegate->NewTempPath("mesh", ".ply");
-        if (_WritePlyFile(path, id.GetString(), plyP, plyN, plyUV, indices)) {
+        if (HdPunkRay_WritePlyFile(path, id.GetString(), plyP, plyN, plyUV, indices)) {
             writtenTris = numTris;
         } else {
             PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
@@ -486,7 +486,7 @@ void HdPunkRayMesh::_UpdateMotionPlys(std::vector<float> const &times) const
             n.assign(mo.normals.begin(), mo.normals.end());
         }
         paths.push_back(_delegate->NewTempPath("motion", ".ply"));
-        if (!_WritePlyFile(paths.back(), GetId().GetString(), p, n, mo.uvs, mo.indices)) {
+        if (!HdPunkRay_WritePlyFile(paths.back(), GetId().GetString(), p, n, mo.uvs, mo.indices)) {
             PUNKRAY_WARN("hdPunkRay: cannot write %s", paths.back().c_str());
             for (const std::string &q : paths)
                 unlink(q.c_str());

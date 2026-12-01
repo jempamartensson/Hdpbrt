@@ -172,6 +172,11 @@ differently, and deforming displaced meshes are motion blurred. Dicing can be se
 constant primvars `pbrt:dicingRate` (pixels, overrides the render setting; `pbrt_dicingRate` as a
 SOP attribute), Karma's `karma:object:dicingquality` (divides the rate: 2 = twice as fine) and
 `pbrt:dicingMaxTriangles`; the Render Geometry Settings LOP has them on its pbrt tab.
+Curves can be rendered as real tube meshes (`pbrt:curveTessellate`, on the Render Geometry
+Settings LOP's pbrt tab; `pbrt:curveSides` / `pbrt:curveSteps` set the tessellation): round tubes,
+or flat strips for curves with normals, with true thickness and self-shadowing up close. Curves
+whose material has displacement always become tubes and displace like meshes (u around, v along
+the curve); their primvars carry over.
 Nested dielectrics (water in a glass, ice in the water): Karma's Dielectric Priority
 (`karma:object:dielectricpriority`, on the Render Geometry Settings LOP's Karma tab; or
 `pbrt:dielectricPriority`) works as in Karma: 0 is the highest priority, and where closed
