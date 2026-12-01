@@ -15,6 +15,7 @@
 
 #include "punkray_version.h"
 #include <algorithm>
+#include <set>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -97,6 +98,43 @@ static const TfTokenVector &_SupportedBprims()
     return types;
 }
 
+// GPUPLAN L11.3: problems for the artist, once each.
+namespace {
+std::mutex _problemMutex;
+std::vector<std::string> _problems;
+std::set<std::string> _problemSet;
+size_t _problemCount = 0;
+}  // namespace
+
+void HdPunkRay_Problem(const std::string &message)
+{
+    {
+        std::lock_guard<std::mutex> lock(_problemMutex);
+        ++_problemCount;
+        if (!_problemSet.insert(message).second)
+            return;  // known: counted, not printed again
+        if (_problems.size() < 200)
+            _problems.push_back(message);
+    }
+    TF_WARN("%s", message.c_str());
+}
+
+std::vector<std::string> HdPunkRay_Problems(size_t *total)
+{
+    std::lock_guard<std::mutex> lock(_problemMutex);
+    if (total)
+        *total = _problemSet.size();
+    return _problems;
+}
+
+void HdPunkRay_ClearProblems()
+{
+    std::lock_guard<std::mutex> lock(_problemMutex);
+    _problems.clear();
+    _problemSet.clear();
+    _problemCount = 0;
+}
+
 HdPunkRayRenderDelegate::HdPunkRayRenderDelegate() : HdRenderDelegate() { _Init(); }
 
 HdPunkRayRenderDelegate::HdPunkRayRenderDelegate(HdRenderSettingsMap const &settingsMap)
@@ -107,6 +145,7 @@ HdPunkRayRenderDelegate::HdPunkRayRenderDelegate(HdRenderSettingsMap const &sett
 
 void HdPunkRayRenderDelegate::_Init()
 {
+    HdPunkRay_ClearProblems();  // GPUPLAN L11.3: a new session
     _renderParam = std::make_unique<HdPunkRayRenderParam>(this);
 
     auto add = [&](const char *name, TfToken const &key, VtValue def) {
@@ -395,6 +434,23 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
     std::string note = "Device: " + device;
     if (ttfp >= 0)
         note += TfStringPrintf("\nFirst pixel: %.2f s", ttfp);
+    // GPUPLAN L11.3: pbrt's warnings and errors join the delegate's problems.
+    for (const std::string &line : TfStringSplit(stat("problems"), "\n"))
+        if (!line.empty())
+            HdPunkRay_Problem("pbrt " + line);
+    size_t nProblems = 0;
+    const std::vector<std::string> problems = HdPunkRay_Problems(&nProblems);
+    d["problem_count"] = int(nProblems);
+    if (nProblems > 0) {
+        VtStringArray list;
+        for (const std::string &p : problems)
+            list.push_back(TfStringStartsWith(p, "hdPunkRay: ") ? p.substr(11) : p);
+        d["problems"] = list;
+        const std::string what = nProblems == 1 ? "1 problem" :
+                                 std::to_string(nProblems) + " problems";
+        d["rendererStage"] = stage + " (" + what + ", see console)";
+        note += "\n" + what + ": " + list[0] + (nProblems > 1 ? " ..." : "");
+    }
     d["renderStatsAnnotation"] = note;
     return d;
 }
@@ -544,7 +600,7 @@ static std::string _FindTool(const std::filesystem::path &dir, const char *name,
         static std::set<std::string> warned;
         std::lock_guard<std::mutex> lock(mutex);
         if (warned.insert(oldName).second)
-            TF_WARN("Punk Ray: using %s, the pre-rename name of %s; reinstall to get %s",
+            PUNKRAY_WARN("Punk Ray: using %s, the pre-rename name of %s; reinstall to get %s",
                     (dir / oldName).c_str(), name, name);
         return (dir / oldName).string();
     }
@@ -629,7 +685,7 @@ bool HdPunkRayRenderDelegate::_MakeEquiArea(const std::string &latlong, const st
               rename(tmp.c_str(), out.c_str()) == 0;
     if (!ok) {
         unlink(tmp.c_str());
-        TF_WARN("hdPunkRay: imgtool makeequiarea failed for %s", latlong.c_str());
+        PUNKRAY_WARN("hdPunkRay: imgtool makeequiarea failed for %s", latlong.c_str());
     }
     return ok;
 }
@@ -643,7 +699,7 @@ int HdPunkRayRenderDelegate::LinkBit(TfToken const &collection)
     if (it != _linkBits.end())
         return it->second;
     if (_linkBits.size() >= 64) {
-        TF_WARN("hdPunkRay: more than 64 light-linking collections; %s is ignored",
+        PUNKRAY_WARN("hdPunkRay: more than 64 light-linking collections; %s is ignored",
                 collection.GetText());
         return -1;
     }
@@ -674,7 +730,7 @@ std::string HdPunkRayRenderDelegate::GetIESTable(const std::string &ies, float a
 {
     struct stat st;
     if (stat(ies.c_str(), &st) != 0) {
-        TF_WARN("hdPunkRay: IES file not found: %s", ies.c_str());
+        PUNKRAY_WARN("hdPunkRay: IES file not found: %s", ies.c_str());
         return {};
     }
     const std::string key = ies + "@" + std::to_string((long long)st.st_mtime) + "@" +
@@ -685,7 +741,7 @@ std::string HdPunkRayRenderDelegate::GetIESTable(const std::string &ies, float a
         return it->second;
     std::string out = NewTempPath("ies", ".pfm");
     if (!HdPunkRay_WriteIESTable(ies, angleScale, normalize, out)) {
-        TF_WARN("hdPunkRay: could not read IES profile %s", ies.c_str());
+        PUNKRAY_WARN("hdPunkRay: could not read IES profile %s", ies.c_str());
         out.clear();
     }
     _iesCache[key] = out;
@@ -727,7 +783,7 @@ bool HdPunkRayRenderDelegate::_CookHoudiniImage(const std::string &opPath, _Houd
             ++_fileEpoch;
     }
     if (!img.ok) {
-        TF_WARN("hdPunkRay: Houdini image %s: %s", opPath.c_str(), error.c_str());
+        PUNKRAY_WARN("hdPunkRay: Houdini image %s: %s", opPath.c_str(), error.c_str());
         img.version.clear();
         return false;
     }
@@ -738,7 +794,7 @@ bool HdPunkRayRenderDelegate::_CookHoudiniImage(const std::string &opPath, _Houd
     return true;
 #else
     (void)img;
-    TF_WARN("hdPunkRay: op: images (%s) need Houdini", opPath.c_str());
+    PUNKRAY_WARN("hdPunkRay: op: images (%s) need Houdini", opPath.c_str());
     return false;
 #endif
 }
@@ -802,7 +858,7 @@ HdPunkRayWorkingSpace HdPunkRayWorkingSpace::FromSetting(std::string const &name
         ws.pbrtName = "srgb";
         ws.aces = false;
     } else if (!n.empty() && n != "acescg" && n != "lin_ap1") {
-        TF_WARN("hdPunkRay: pbrt:workingSpace \"%s\" unknown (acescg or lin_rec709); using "
+        PUNKRAY_WARN("hdPunkRay: pbrt:workingSpace \"%s\" unknown (acescg or lin_rec709); using "
                 "ACEScg", name.c_str());
     }
     return ws;
@@ -839,7 +895,7 @@ bool HdPunkRayRenderDelegate::GetNanoVDB(const std::string &vdb, const std::stri
 {
     struct stat st;
     if (stat(vdb.c_str(), &st) != 0) {
-        TF_WARN("hdPunkRay: volume file not found: %s", vdb.c_str());
+        PUNKRAY_WARN("hdPunkRay: volume file not found: %s", vdb.c_str());
         return false;
     }
     const std::string key = vdb + "@" + std::to_string((long long)st.st_mtime) + "@" +
@@ -868,7 +924,7 @@ bool HdPunkRayRenderDelegate::GetNanoVDB(const std::string &vdb, const std::stri
             }
         }
         if (!ok) {
-            TF_WARN("hdPunkRay: converting grid \"%s\" of %s to NanoVDB failed (%s)",
+            PUNKRAY_WARN("hdPunkRay: converting grid \"%s\" of %s to NanoVDB failed (%s)",
                     densityGrid.c_str(), vdb.c_str(), tool.c_str());
             out.clear();
         }
@@ -1136,7 +1192,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             }
         } else if (!_warnedGpuFallback) {
             _warnedGpuFallback = true;
-            TF_WARN("hdPunkRay: pbrt:device gpu: %s; rendering on the CPU.",
+            PUNKRAY_WARN("hdPunkRay: pbrt:device gpu: %s; rendering on the CPU.",
                     !haveHip ? ("no " + hip).c_str() : "no AMD GPU (/dev/kfd)");
         }
     }

@@ -12,6 +12,7 @@
 // MaterialX image/tiledimage). Opacity becomes the shape's alpha (cut-out).
 #include "hdPunkRay.h"
 #include "env.h"
+#include <filesystem>
 #include <sstream>
 #include <fstream>
 
@@ -44,7 +45,7 @@ static std::string _SpectrumParam(const std::string &path)
 {
     std::ifstream in(path);
     if (!in) {
-        TF_WARN("hdPunkRay: pbrt:reflectanceSpectrum %s: can't read; using the base colour",
+        PUNKRAY_WARN("hdPunkRay: pbrt:reflectanceSpectrum %s: can't read; using the base colour",
                 path.c_str());
         return {};
     }
@@ -66,7 +67,7 @@ static std::string _SpectrumParam(const std::string &path)
         ++n;
     }
     if (n < 2) {
-        TF_WARN("hdPunkRay: pbrt:reflectanceSpectrum %s: no wavelength_nm,reflectance rows",
+        PUNKRAY_WARN("hdPunkRay: pbrt:reflectanceSpectrum %s: no wavelength_nm,reflectance rows",
                 path.c_str());
         return {};
     }
@@ -372,8 +373,21 @@ struct _Builder {
         const bool houdiniImage = TfStringStartsWith(file, "op:");
         if (houdiniImage)
             file = delegate ? delegate->GetHoudiniImage(file) : std::string();
-        else if (!_SupportedImage(file))
+        else if (!file.empty() && !_SupportedImage(file)) {
+            // GPUPLAN L11.3: say so instead of dropping it (pbrt would stop
+            // the whole render on a file it can't read).
+            if (file.find('<') != std::string::npos)
+                PUNKRAY_WARN("hdPunkRay: texture %s: UDIM and other <token> paths aren't "
+                             "supported yet; using the input's value", file.c_str());
+            else
+                PUNKRAY_WARN("hdPunkRay: texture %s: unsupported image format; using the "
+                             "input's value", file.c_str());
             file.clear();
+        } else if (!file.empty() && !std::filesystem::exists(file)) {
+            PUNKRAY_WARN("hdPunkRay: texture file not found: %s; using the input's value",
+                         file.c_str());
+            file.clear();
+        }
         if (file.empty())
             return {};
         // UsdUVTexture: sourceColorSpace "auto" decodes 8-bit images as sRGB.
@@ -857,7 +871,7 @@ struct _MtlxMapper {
                 Layered(*n, nullptr, d);
             }
         } else {
-            TF_WARN("hdPunkRay: unsupported MaterialX BSDF node %s, using diffuse",
+            PUNKRAY_WARN("hdPunkRay: unsupported MaterialX BSDF node %s, using diffuse",
                     n->nodeTypeId.GetText());
             d.type = "diffuse";
             d.baseColor = GfVec3f(0.18f);
@@ -1046,7 +1060,7 @@ bool HdPunkRay_PyroVolume(const HdMaterialNetwork2 &net, const HdMaterialNode2 &
     if (col("emission", GfVec3f(0)) != GfVec3f(0))
         ignored.push_back("emission");
     if (!ignored.empty())
-        TF_WARN("hdPunkRay: %s: Karma pyro options not translated: %s", id.GetText(),
+        PUNKRAY_WARN("hdPunkRay: %s: Karma pyro options not translated: %s", id.GetText(),
                 TfStringJoin(ignored, ", ").c_str());
 
     const bool smoke = num("enablesmoke", 1) != 0;
@@ -1646,7 +1660,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
             } else {
                 // Unknown shader: look for common names, else grey diffuse.
                 base = _Color(*surf, "base_color", _Color(*surf, "diffuseColor", GfVec3f(0.5f)));
-                TF_WARN("hdPunkRay: unsupported surface shader %s on %s, using diffuse",
+                PUNKRAY_WARN("hdPunkRay: unsupported surface shader %s on %s, using diffuse",
                         type.c_str(), GetId().GetText());
             }
 
@@ -1988,7 +2002,7 @@ HdPunkRayMaterialDesc HdPunkRayMaterial::_Build(VtValue const &res) const
                         fixed.push_back(c.first.GetString());
                 }
                 if (!fixed.empty()) {
-                    TF_WARN("hdPunkRay: %s: %s vary (images or primvars) but are constant in "
+                    PUNKRAY_WARN("hdPunkRay: %s: %s vary (images or primvars) but are constant in "
                             "pbrt's material; using their constant values.",
                             GetId().GetText(), TfStringJoin(fixed, ", ").c_str());
                     if (HdPunkRay_HasEnv("DEBUG"))  // (hython drops Tf warnings)

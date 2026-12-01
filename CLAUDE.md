@@ -381,6 +381,9 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    (RenderCPU, PunkRayBuildCPUWorld, PunkRayCreateWavefront), the ProgressReporter's title
    ("Rendering", with `progress` 0..1 and `progress_elapsed` from its update loop; CPU, wavefront
    and GPU), "Denoising" (RGBFilm::Denoise). Not with `--quiet` (no ProgressReporter thread).
+70. Problems to the delegate (GPUPLAN L11.3): `Warning`/`Error`/`ErrorExit` also call
+   `PunkRayDisplayProblem` (stats key `problems`: unique "warning|error: msg" lines, at most
+   20); ErrorExit's disconnect sends them before pbrt exits.
 
 ## Done in the 2026-11-22 session
 
@@ -499,6 +502,13 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `engine`, `render_settings` (every `pbrt:*` setting), `renderer_version`/`punkray_commit`
   (`punkray_version.h`, regenerated every build by `cmake/punkray_version.cmake`), host, CPU,
   user. Test: `hython tests/diagnostics/exr_metadata.py --karma` (matrices equal Karma's).
+- Problems (GPUPLAN L11.3, 2026-12-01): `PUNKRAY_WARN` (hdPunkRay.h) replaces TF_WARN: each
+  message printed once per delegate session and kept (`HdPunkRay_Problems`); pbrt's `problems`
+  stat joins them. `GetRenderStats`: `problems`, `problem_count`, "(N problems, see console)"
+  on `rendererStage`, the first in `renderStatsAnnotation`; husk's summary lists them. Texture
+  files that are missing, in an unsupported format or UDIM/<token> paths are reported and the
+  input keeps its value (a missing file used to stop pbrt). Test:
+  `hython tests/diagnostics/problems.py`.
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

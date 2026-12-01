@@ -100,7 +100,7 @@ void HdPunkRayCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
                 if (f.empty() && fv.IsHolding<SdfAssetPath>())
                     f = fv.UncheckedGet<SdfAssetPath>().GetAssetPath();
                 if (f.empty())
-                    TF_WARN("hdPunkRay: %s: pbrt:sensor table needs pbrt:sensorFile", GetId().GetText());
+                    PUNKRAY_WARN("hdPunkRay: %s: pbrt:sensor table needs pbrt:sensorFile", GetId().GetText());
                 else
                     os << " \"string sensor\" \"punkraytable\" \"string punkraysensorfile\" "
                        << HdPunkRay_Quote(f);
@@ -110,7 +110,7 @@ void HdPunkRayCamera::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
                 os << " \"bool punkrayrawsensor\" " << (raw ? "true" : "false");
             sensor = os.str();
         } else if (mode != "cie1931" && !mode.empty()) {
-            TF_WARN("hdPunkRay: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film, table, "
+            PUNKRAY_WARN("hdPunkRay: %s: pbrt:sensor \"%s\" unknown (cie1931, bands, film, table, "
                     "or a camera such as canon_eos_5d_mkii)",
                     GetId().GetText(), mode.c_str());
         }
@@ -187,7 +187,7 @@ std::string HdPunkRay_FilmSensorParams(std::string const &stock, const char *who
         JsParseError err;
         JsValue v = JsParseString(ss.str(), &err);
         if (!v.IsObject()) {
-            TF_WARN("hdPunkRay: %s: %s: not a film stock (%s, line %d)", who, p.c_str(),
+            PUNKRAY_WARN("hdPunkRay: %s: %s: not a film stock (%s, line %d)", who, p.c_str(),
                     err.reason.c_str(), err.line);
             return {};
         }
@@ -203,14 +203,14 @@ std::string HdPunkRay_FilmSensorParams(std::string const &stock, const char *who
         const std::vector<double> wl = arr(o, "wavelengths_nm");
         auto ls = o.find("log_sensitivity");
         if (wl.empty() || ls == o.end() || !ls->second.IsObject()) {
-            TF_WARN("hdPunkRay: %s: %s has no wavelengths_nm / log_sensitivity", who, p.c_str());
+            PUNKRAY_WARN("hdPunkRay: %s: %s has no wavelengths_nm / log_sensitivity", who, p.c_str());
             return {};
         }
         const std::vector<double> r = arr(ls->second.GetJsObject(), "r"),
                                   g = arr(ls->second.GetJsObject(), "g"),
                                   b = arr(ls->second.GetJsObject(), "b");
         if (r.size() != wl.size() || g.size() != wl.size() || b.size() != wl.size()) {
-            TF_WARN("hdPunkRay: %s: %s: sensitivity arrays don't match wavelengths_nm", who,
+            PUNKRAY_WARN("hdPunkRay: %s: %s: sensitivity arrays don't match wavelengths_nm", who,
                     p.c_str());
             return {};
         }
@@ -230,7 +230,7 @@ std::string HdPunkRay_FilmSensorParams(std::string const &stock, const char *who
         os << " ]";
         return os.str();
     }
-    TF_WARN("hdPunkRay: %s: film stock \"%s\" not found (a .json path, or a name in "
+    PUNKRAY_WARN("hdPunkRay: %s: film stock \"%s\" not found (a .json path, or a name in "
             "$PUNKRAY_FILM_DIR or data/film next to the plugin)", who, stock.c_str());
     return {};
 }

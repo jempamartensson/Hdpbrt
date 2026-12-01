@@ -62,6 +62,12 @@ class State:
                     stage.lower(), rs.get('renderProgressAnnotation') or _time(elapsed),
                     ', first pixel %s' % _time(ttfp) if ttfp is not None else '',
                     ', peak memory %s' % _mem(peak) if peak else ''))
+                problems = rs.get('problems', [])
+                if problems:
+                    self.say('Punk Ray: %d problem%s:' % (rs.get('problem_count', len(problems)),
+                                                          '' if len(problems) == 1 else 's'))
+                    for p in problems:
+                        print('    ' + p, flush=True)
             return
         if level < 2:
             return

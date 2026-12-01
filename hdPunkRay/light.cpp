@@ -150,7 +150,7 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
     if (bandLight || blackbodyLight)
         color = GfVec3f(1);
     else if (spectrumMode != "rgb")
-        TF_WARN("hdPunkRay: %s: pbrt:spectrum \"%s\" unknown (rgb, band, blackbody)", id.GetText(),
+        PUNKRAY_WARN("hdPunkRay: %s: pbrt:spectrum \"%s\" unknown (rgb, band, blackbody)", id.GetText(),
                 spectrumMode.GetText());
     // A light's emission parameter (L or I) for the color times scale v.
     auto emit = [&](const char *name, GfVec3f const &v) {
@@ -359,7 +359,7 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
             os << " \"float scale\" " << scale * lum << links << "\n";
         } else {
             if (!tex.empty())
-                TF_WARN("hdPunkRay: could not use dome texture %s", tex.c_str());
+                PUNKRAY_WARN("hdPunkRay: could not use dome texture %s", tex.c_str());
             os << "  LightSource \"infinite\"" << emit("L", L) << links << "\n";
         }
         os << "AttributeEnd\n";

@@ -15,6 +15,7 @@
 #include "pxr/base/gf/vec4f.h"
 #include "pxr/base/tf/stringUtils.h"
 
+#include <filesystem>
 #include <array>
 #include <cstdio>
 #include <functional>
@@ -629,6 +630,11 @@ class Compiler {
             file = _delegate ? _delegate->GetHoudiniImage(file) : std::string();
         if (file.empty() || file.find('<') != std::string::npos)
             Fail("image file missing or a UDIM/token path");
+        if (!std::filesystem::exists(file)) {  // GPUPLAN L11.3: pbrt would stop the render
+            PUNKRAY_WARN("hdPunkRay: texture file not found: %s; using the input's value",
+                         file.c_str());
+            Fail("image file not found: " + file);
+        }
         // Data, unless the file is labeled sRGB.
         std::string encoding = "linear";
         if (hd) {

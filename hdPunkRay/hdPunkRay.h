@@ -173,6 +173,16 @@ class HdPunkRayMesh;
 class HdPunkRayGeom;
 class HdPunkRayLight;
 
+// GPUPLAN L11.3: a problem worth the artist's attention (a missing file, an
+// unsupported node, ...). Printed once (TF_WARN) and listed in the render
+// stats; the same message again is counted, not printed again. Cleared when a
+// render delegate is created.
+void HdPunkRay_Problem(const std::string &message);
+#define PUNKRAY_WARN(...) HdPunkRay_Problem(TfStringPrintf(__VA_ARGS__))
+// The problems so far (oldest first, at most 200) and how many there were.
+std::vector<std::string> HdPunkRay_Problems(size_t *total = nullptr);
+void HdPunkRay_ClearProblems();
+
 // Format helpers shared by the scene writers.
 std::string HdPunkRay_Quote(const std::string &s);
 std::string HdPunkRay_Matrix(const GfMatrix4d &m);

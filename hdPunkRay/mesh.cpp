@@ -377,7 +377,7 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
         if (_WritePlyFile(path, id.GetString(), plyP, plyN, plyUV, indices)) {
             writtenTris = numTris;
         } else {
-            TF_WARN("hdPunkRay: cannot write %s", path.c_str());
+            PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
             path.clear();
         }
     }
@@ -487,7 +487,7 @@ void HdPunkRayMesh::_UpdateMotionPlys(std::vector<float> const &times) const
         }
         paths.push_back(_delegate->NewTempPath("motion", ".ply"));
         if (!_WritePlyFile(paths.back(), GetId().GetString(), p, n, mo.uvs, mo.indices)) {
-            TF_WARN("hdPunkRay: cannot write %s", paths.back().c_str());
+            PUNKRAY_WARN("hdPunkRay: cannot write %s", paths.back().c_str());
             for (const std::string &q : paths)
                 unlink(q.c_str());
             _motionTimes.clear();
@@ -510,7 +510,7 @@ std::string HdPunkRayMesh::_PrimvarFile(std::string const &name, int width) cons
     SdfPath const &id = GetId();
     auto warn = [&](const char *why) {
         if (_pvWarned.insert(key).second)
-            TF_WARN("hdPunkRay: %s primvar %s: %s; the material uses its default.",
+            PUNKRAY_WARN("hdPunkRay: %s primvar %s: %s; the material uses its default.",
                     id.GetText(), name.c_str(), why);
     };
     // The primvar and its interpolation (Houdini's Cd is displayColor).

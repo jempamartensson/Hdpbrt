@@ -155,7 +155,7 @@ void HdPunkRayParticleField::_SyncSplats(HdSceneDelegate *sd)
     if (dv.IsHolding<int>())
         degree = dv.UncheckedGet<int>();
     if (degree < 0 || degree > 3) {
-        TF_WARN("hdPunkRay: %s: SH degree %d (0-3 supported); using its first 16 coefficients",
+        PUNKRAY_WARN("hdPunkRay: %s: SH degree %d (0-3 supported); using its first 16 coefficients",
                 id.GetText(), degree);
         degree = std::min(std::max(degree, 0), 3);
     }
@@ -177,7 +177,7 @@ void HdPunkRayParticleField::_SyncSplats(HdSceneDelegate *sd)
     const std::string path = _delegate->NewTempPath("splats", ".bin");
     FILE *f = fopen(path.c_str(), "wb");
     if (!f) {
-        TF_WARN("hdPunkRay: can't write %s", path.c_str());
+        PUNKRAY_WARN("hdPunkRay: can't write %s", path.c_str());
         return;
     }
     const uint32_t header[3] = {1u, uint32_t(n), uint32_t(degree)};
@@ -186,7 +186,7 @@ void HdPunkRayParticleField::_SyncSplats(HdSceneDelegate *sd)
         ok = ok && fwrite(a->data(), sizeof(float), a->size(), f) == a->size();
     ok = (fclose(f) == 0) && ok;
     if (!ok) {
-        TF_WARN("hdPunkRay: writing %s failed", path.c_str());
+        PUNKRAY_WARN("hdPunkRay: writing %s failed", path.c_str());
         return;
     }
     std::lock_guard<std::mutex> lock(_mutex);

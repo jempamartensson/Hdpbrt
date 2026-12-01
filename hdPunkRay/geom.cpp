@@ -585,7 +585,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     if (displaced && !_CanDisplace()) {
         if (!_warnedNoUV) {
             _warnedNoUV = true;
-            TF_WARN("hdPunkRay: %s has no uvs; its displacement is ignored.",
+            PUNKRAY_WARN("hdPunkRay: %s has no uvs; its displacement is ignored.",
                     prim.GetId().GetText());
         }
     } else if (displaced) {

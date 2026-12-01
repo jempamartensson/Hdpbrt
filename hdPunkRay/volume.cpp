@@ -126,7 +126,7 @@ void HdPunkRayVolume::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
     GfRange3d bbox;
     bool hasTemperature = false;
     if (densityFile.rfind("op:", 0) == 0) {
-        TF_WARN("hdPunkRay: %s: in-memory Houdini volumes (%s) aren't supported; write the "
+        PUNKRAY_WARN("hdPunkRay: %s: in-memory Houdini volumes (%s) aren't supported; write the "
                 "VDB to disk (e.g. with a File Cache) to render it", id.GetText(),
                 densityFile.c_str());
     } else if (!densityFile.empty()) {
@@ -162,7 +162,7 @@ void HdPunkRayVolume::Write(std::ostream &os, HdRenderIndex &index, TfTokenVecto
     if (_instanced) {
         static bool warned = false;
         if (!warned)
-            TF_WARN("hdPunkRay: instanced volumes aren't supported (%s)", GetId().GetText());
+            PUNKRAY_WARN("hdPunkRay: instanced volumes aren't supported (%s)", GetId().GetText());
         warned = true;
         return;
     }
