@@ -52,7 +52,7 @@ class State:
             self.reset()
             if level >= 1:
                 self.say('Punk Ray: frame %s, %s, %s spp' % (
-                    info.get('frame', '?'), rs.get('pbrt:device', 'cpu'), rs.get('pbrt:spp', '?')))
+                    info.get('frame', '?'), rs.get('pbrt:device', 'cpu'), rs.get('samples_per_pixel', '?')))
             return
         if mode == 'end':
             if level >= 1:

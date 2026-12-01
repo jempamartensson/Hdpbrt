@@ -882,6 +882,13 @@ private:
     mutable std::string _gpuName;
     std::string _gpuNameKey;  // command line _gpuName was read for
     std::atomic<int> _fileEpoch{0};  // COP images rewritten in place
+    // GPUPLAN L11.2: what the current render started with, for the render
+    // stats (and through husk.metadata, the EXR's metadata).
+    mutable std::mutex _statsMutex;
+    GfMatrix4d _statsView{1.0}, _statsProj{1.0};
+    int _statsWidth = 0, _statsHeight = 0;
+    std::string _statsEngine;
+    VtDictionary _statsSettings;
     bool _warnedGpuFallback = false;
     int _renderCount = 0;
     GfVec2f _shutter{0.f, 0.f};

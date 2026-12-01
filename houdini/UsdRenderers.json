@@ -3,6 +3,32 @@
         "valid": true,
         "menulabel": "Punk Ray",
         "husk.verbose_callback": "punkray_stats.py",
-        "husk.verbose_interval": 1.0
+        "husk.verbose_interval": 1.0,
+        "husk.metadata": {
+            "float OpenEXR:frame": "$frame",
+            "float OpenEXR:FramesPerSecond": "$fps",
+            "string OpenEXR:husk:command": "$command_line",
+            "string OpenEXR:husk:usd_file": "$usdfile",
+            "string OpenEXR:husk:render_stats": "$render_stats",
+            "string OpenEXR:Software": "${render_stats.renderer_version} (${render_stats.engine}), husk $husk_version",
+            "string OpenEXR:HostComputer": "${render_stats.hostname} - ${render_stats.cpu_brand}",
+            "string OpenEXR:Artist": "${render_stats.username}",
+            "mat4d OpenEXR:worldToCamera_d": "${render_stats.world_to_camera}",
+            "mat4d OpenEXR:worldToNDC_d": "${render_stats.world_to_screen}",
+            "mat4f OpenEXR:worldToCamera": "${render_stats.world_to_camera}",
+            "mat4f OpenEXR:worldToNDC": "${render_stats.world_to_screen}",
+            "float OpenEXR:clipNear": "${render_stats.camera_near_far[0]}",
+            "float OpenEXR:clipFar": "${render_stats.camera_near_far[1]}",
+            "float OpenEXR:renderMemory": "${render_stats.system_memory.peak}",
+            "memory OpenEXR:renderMemory_s": "${render_stats.system_memory.peak}",
+            "float OpenEXR:renderTime": "${render_stats.system_time.wallclock}",
+            "time OpenEXR:renderTime_s": "${render_stats.system_time.wallclock}",
+            "float OpenEXR:punkray:timeToFirstPixel": "${render_stats.time_to_first_pixel}",
+            "float OpenEXR:punkray:spp": "${render_stats.samples_per_pixel}",
+            "string OpenEXR:punkray:engine": "${render_stats.engine}",
+            "string OpenEXR:punkray:commit": "${render_stats.punkray_commit}",
+            "string OpenEXR:punkray:renderSettings": "${render_stats.render_settings}",
+            "artist": "${render_stats.username}"
+        }
     }
 }

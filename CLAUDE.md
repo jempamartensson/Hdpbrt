@@ -492,6 +492,13 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `-V 1` start/summary lines, `-V 2` stages and progress. Test:
   `hython tests/diagnostics/render_stats.py` (cpu, cpu-wf, gpu; includes a camera move).
   This machine's `~/dev/pbrt_hydra/houdini/python3.13libs` links to the install.
+- EXR metadata (GPUPLAN L11.2, 2026-12-01): husk writes it from `UsdRenderers.json`
+  `husk.metadata` (`${render_stats.<key>}`; use `float`, not `int`; keys without colons).
+  `GetRenderStats` adds `world_to_camera`/`world_to_screen` in Karma's conventions (camera
+  space looks down +z; NDC depth f/(f-n) z - fn/(f-n)), `camera_near_far`, `resolution`,
+  `engine`, `render_settings` (every `pbrt:*` setting), `renderer_version`/`punkray_commit`
+  (`punkray_version.h`, regenerated every build by `cmake/punkray_version.cmake`), host, CPU,
+  user. Test: `hython tests/diagnostics/exr_metadata.py --karma` (matrices equal Karma's).
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

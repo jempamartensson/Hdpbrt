@@ -46,6 +46,14 @@ add_library(hdPunkRay SHARED
   hdPunkRay/instancer.cpp
   hdPunkRay/sceneIndexPlugin.cpp)
 set_target_properties(hdPunkRay PROPERTIES PREFIX "")
+# punkray_version.h: git describe + pbrt patch count, refreshed every build.
+add_custom_target(punkray_version
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR}
+          -DOUT=${CMAKE_CURRENT_BINARY_DIR}/punkray_version.h
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/punkray_version.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/punkray_version.h)
+add_dependencies(hdPunkRay punkray_version)
+target_include_directories(hdPunkRay PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_compile_definitions(hdPunkRay PRIVATE TBB_SUPPRESS_DEPRECATED_MESSAGES=1 NDEBUG)
 target_compile_options(hdPunkRay PRIVATE -Wno-deprecated -Wno-deprecated-declarations)
 

@@ -13,6 +13,7 @@
 #include "pxr/base/tf/stringUtils.h"
 #include "pxr/base/tf/pathUtils.h"
 
+#include "punkray_version.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -306,7 +307,7 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
     if (ttfp >= 0)
         d["time_to_first_pixel"] = ttfp;
     const int spp = GetSpp();
-    d["pbrt:spp"] = spp;
+    d["samples_per_pixel"] = spp;
     std::string progressNote;
     if (stage == "Rendering" && fraction > 0 && !finished) {
         const double eta = elapsed / fraction - elapsed;
@@ -331,6 +332,66 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
             device += " (" + _gpuName + ")";
     }
     d["pbrt:device"] = device;
+    {
+        // GPUPLAN L11.2: for husk.metadata (UsdRenderers.json) and the EXR.
+        std::lock_guard<std::mutex> lock(_statsMutex);
+        if (_statsWidth > 0) {
+            d["resolution"] = GfVec2i(_statsWidth, _statsHeight);
+            // Near/far from the GL projection (perspective or orthographic).
+            const GfMatrix4d &p = _statsProj;
+            const bool ortho = std::fabs(p[3][3] - 1.0) < 1e-6;
+            double nearClip, farClip;
+            if (ortho) {
+                nearClip = (p[3][2] + 1) / p[2][2];
+                farClip = (p[3][2] - 1) / p[2][2];
+            } else {
+                nearClip = p[3][2] / (p[2][2] - 1);
+                farClip = p[3][2] / (p[2][2] + 1);
+            }
+            d["camera_near_far"] = GfVec2d(nearClip, farClip);
+            // Karma's conventions (what compositing tools reading Houdini EXRs
+            // expect; checked against Karma in tests/diagnostics/exr_metadata.py):
+            // camera space looks down +z (Hydra's GL view looks down -z), and
+            // NDC depth is f/(f-n) z - f n/(f-n) (0 at near, 1 at far, over w = z).
+            const GfMatrix4d flipZ(GfVec4d(1, 1, -1, 1));
+            const GfMatrix4d worldToCamera = _statsView * flipZ;
+            GfMatrix4d proj = flipZ * p;  // Karma camera space -> GL clip space
+            const double range = farClip - nearClip;
+            if (range > 0) {
+                proj[0][2] = proj[1][2] = 0;
+                proj[2][2] = ortho ? 1 / range : farClip / range;
+                proj[3][2] = ortho ? -nearClip / range : -farClip * nearClip / range;
+            }
+            d["world_to_camera"] = worldToCamera;
+            d["world_to_screen"] = worldToCamera * proj;
+            d["engine"] = _statsEngine;
+            d["render_settings"] = _statsSettings;
+        }
+    }
+    d["renderer_version"] = std::string("Punk Ray " PUNKRAY_GIT_COMMIT ", pbrt-v4 + ") +
+                            std::to_string(PUNKRAY_PBRT_PATCHES) + " patches";
+    d["punkray_commit"] = std::string(PUNKRAY_GIT_COMMIT);
+    {
+        static const std::string host = [] {
+            char h[256] = {0};
+            gethostname(h, sizeof(h) - 1);
+            return std::string(h);
+        }();
+        static const std::string cpu = [] {
+            std::ifstream in("/proc/cpuinfo");
+            std::string line;
+            while (std::getline(in, line))
+                if (line.rfind("model name", 0) == 0) {
+                    size_t c = line.find(':');
+                    return c == std::string::npos ? std::string() : TfStringTrim(line.substr(c + 1));
+                }
+            return std::string();
+        }();
+        const char *user = getenv("USER");
+        d["hostname"] = host;
+        d["cpu_brand"] = cpu;
+        d["username"] = std::string(user ? user : "");
+    }
     std::string note = "Device: " + device;
     if (ttfp >= 0)
         note += TfStringPrintf("\nFirst pixel: %.2f s", ttfp);
@@ -1097,6 +1158,20 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     const bool persistent = HdPunkRay_Getenv("PERSISTENT", "1") != "0";
     const bool warmSpare =
         _renderDevice == "gpu" && HdPunkRay_Getenv("WARM_SPARE", "1") != "0";
+    {
+        // GPUPLAN L11.2: the render's camera, size, engine and pbrt:* settings.
+        std::lock_guard<std::mutex> lock(_statsMutex);
+        _statsView = view;
+        _statsProj = proj;
+        _statsWidth = width;
+        _statsHeight = height;
+        const bool wf = std::find(extra.begin(), extra.end(), "--wavefront") != extra.end();
+        _statsEngine = _renderDevice == "gpu" ? "gpu" : wf ? "cpu wavefront" : "cpu";
+        _statsSettings.clear();
+        for (auto const &kv : _settingsMap)
+            if (TfStringStartsWith(kv.first.GetString(), "pbrt:"))
+                _statsSettings[kv.first.GetString()] = kv.second;
+    }
     return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra,
                           persistent, warmSpare);
 }
