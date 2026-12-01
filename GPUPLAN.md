@@ -1064,8 +1064,8 @@ render vars come out black** (checked 2026-12-01, every part 0).
 - Film: `"string punkrayaovs" [names]` on RGBFilm; requested AOVs get a packed per-pixel float
   array (no cost when none are asked for). First-hit AOVs accumulate filter-weighted means from
   the sample's `VisibleSurface`, like the denoiser guides: `P` (world position), `N` (world
-  shading normal), `Ng`, `albedo`, `st`/`uv`, `Z` (camera depth, nearest), `emission` at the
-  first hit. Streamed to the delegate over the display connection as named channels, like Z.
+  shading normal), `Ng`, `albedo`, `st`/`uv`, `Z` (camera depth, nearest). (`emission` moved
+  to L15.3: it is a light-path split, not visible-surface data.) Streamed to the delegate over the display connection as named channels, like Z.
 - Wavefront and GPU: the same AOVs from the visible-surface data they already store for the
   guides and ids (extended with P and uv where missing).
 - husk writes them as EXR parts/layers through its own driver; the viewport can show any of them
@@ -1190,3 +1190,4 @@ part (wavefront/GPU queues carry one extra RGB per category).
 | 2026-12-01 | L11.2 | Done | EXR metadata through husk (`UsdRenderers.json` husk.metadata): version and commit, engine, spp, every `pbrt:*` setting, render time, peak memory, time to first pixel, host/CPU/user, USD file and husk command, worldToCamera/worldToNDC and clip range in Karma's conventions (equal to Karma's for the same camera). `tests/diagnostics/exr_metadata.py --karma`. Blender and pbrt's own `--outfile` EXRs not covered (pbrt already writes its own matrices). |
 | 2026-12-01 | L11.3a | Done (pbrt patch 70) | Problems surfaced: `PUNKRAY_WARN` registry (once per session, listed in the stats, count on the stage line, husk summary); pbrt warnings/errors (also fatal ones) over the stats channel. A missing texture no longer stops the render (reported, input value used); unsupported formats and UDIM paths reported instead of dropped silently. `tests/diagnostics/problems.py`. Next: L11.3b diagnostic AOVs, L11.3c scene report. |
 | 2026-12-01 | L11.3c | Done (pbrt patch 71) | pbrt statistics per render in the render stats (`statistics.<category>.<title>`, world entries kept for camera-only renders), husk -V3 prints them; `render_stats.py` checks they arrive and are per render. Suites: materials 34/8/0, linking 2/2/1, usdlux 326/328, section 4 80/80 + 80/80, camera moves pass. L11.3b moves into L15.2 (diagnostic AOVs on the general AOV path). Next: L15.1. |
+| 2026-12-01 | L15.1 | Done (pbrt patch 72) | husk render vars: `C` is the beauty (husk renders with explicit vars were black); first-hit AOVs P, N, Ng, albedo, uv (world space) from RGBFilm `punkrayaovs`, streamed as `aov:<name>.<i>`, one path for CPU, wavefront and GPU; `Pz`/`depth` render vars = camera z. Unsupported vars listed as problems. `tests/diagnostics/aovs.py --mode cpu|cpu-wf|gpu` against the analytic sphere: N/Ng 5e-6, albedo mean exact, all three modes pass (stands in for a section 4 `--aovs`). Viewport AOV menu untested (needs Jens at the GUI). Next: L15.2. |

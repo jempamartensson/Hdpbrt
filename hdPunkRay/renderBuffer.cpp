@@ -89,7 +89,8 @@ void HdPunkRayRenderBuffer::WriteRGB(const float *rgb, int w, int h, int x0, int
     }
 }
 
-void HdPunkRayRenderBuffer::WriteFloat(const float *src, int w, int h, int x0, int y0)
+void HdPunkRayRenderBuffer::WriteChannels(const float *src, int n, int w, int h, int x0,
+                                          int y0)
 {
     size_t fs = HdDataSizeOfFormat(_format);
     if (!fs)
@@ -103,8 +104,8 @@ void HdPunkRayRenderBuffer::WriteFloat(const float *src, int w, int h, int x0, i
             int xx = x0 + x;
             if (xx < 0 || xx >= (int)_width)
                 continue;
-            float v = src[size_t(y) * w + x];
-            _WritePixel(_format, &_buffer[(size_t(row) * _width + xx) * fs], 1, &v);
+            _WritePixel(_format, &_buffer[(size_t(row) * _width + xx) * fs], size_t(n),
+                        src + (size_t(y) * w + x) * n);
         }
     }
 }

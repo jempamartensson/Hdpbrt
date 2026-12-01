@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (71 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (72 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -388,6 +388,11 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    (`PunkRaySetDisplayDisconnectHook`, run first in `DisconnectFromDisplayServer`) sends
    `PrintStats` as stat `statistics` and clears them (unless `--stats`), so a persistent pbrt
    reports each render on its own. The hook matters: the CPU integrator disconnects itself.
+72. First-hit AOVs (GPUPLAN L15.1): RGBFilm `"string punkrayaovs" [P N Ng albedo uv]`, a
+   packed per-pixel float array of filter-weighted means from the sample's `VisibleSurface`
+   (escaped samples add 0; P/N/Ng in world space via `CameraTransform::WorldFromRender`;
+   albedo like the denoiser guide). Streamed as display channels `aov:<name>.<i>` by volpath
+   and wavefront (HIP uses the wavefront lambda: one path for CPU, wavefront and GPU).
 
 ## Done in the 2026-11-22 session
 
@@ -517,6 +522,14 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   `statistics.<category>.<title>` render stat. A camera-only render keeps the world, so its
   Scene/Geometry/BVH/Memory entries come from the last full build (`_worldStatistics`,
   `statistics_world_kept`). husk `-V3` prints them. Checked by `render_stats.py`.
+- Render vars (GPUPLAN L15.1, 2026-12-01): `_ClassifyAov` (renderPass.cpp) reads a binding's
+  aovSettings `sourceName`/`sourceType` (husk binds vars by their own name, e.g. `C`); without
+  them Hydra's names apply. Beauty: `C`, `Ci`, `color`, `beauty`, beauty LPEs. pbrt film AOVs:
+  `P`, `N`, `Ng`, `albedo`, `uv`/`st` (world space). `Pz`/`depth` render vars: camera-space z
+  (no hit = the var's clear value); Hydra's own `depth` stays NDC. Other render vars are
+  reported as problems; Hydra's picking buffers (no sourceName) aren't. husk writes one EXR
+  part per var. Test: `hython tests/diagnostics/aovs.py [--mode cpu|cpu-wf|gpu]` (unit sphere,
+  values against the analytic ones).
 
 - Camera motion blur (done 2026-11-22): `HdPunkRayCamera` (`camera.cpp`) samples its transform
   like the prims; the render pass writes views at shutter open/close as

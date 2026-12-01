@@ -43,7 +43,12 @@ public:
                   const float *alpha = nullptr);
     void Clear(const float *value, size_t numComponents);
     // Write a top-down single-channel float image (same layout as WriteRGB).
-    void WriteFloat(const float *v, int w, int h, int x0, int y0);
+    void WriteFloat(const float *v, int w, int h, int x0, int y0) {
+        WriteChannels(v, 1, w, h, x0, y0);
+    }
+    // Write a top-down image of n interleaved floats per pixel; missing
+    // components of the buffer format get 0 (alpha 1).
+    void WriteChannels(const float *v, int n, int w, int h, int x0, int y0);
 
 private:
     void _Deallocate() override;

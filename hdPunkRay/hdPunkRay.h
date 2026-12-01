@@ -761,6 +761,10 @@ private:
     TfTokenVector _renderTags;
     uint64_t _imageVersion = 0;
     std::vector<float> _image, _depth, _primIds, _instanceIds, _alpha;
+    // GPUPLAN L15.1: pbrt AOVs the render vars ask for, and their data.
+    std::vector<std::string> _aovNames;
+    std::map<std::string, std::vector<float>> _aovData;
+    std::vector<float> _aovScratch;
     static void _ToNdcDepth(std::vector<float> *zs, GfMatrix4d const &proj);
     bool _converged = false;
     bool _started = false;
@@ -843,7 +847,8 @@ public:
     bool StartRender(HdRenderIndex *index, const GfMatrix4d &view,
                      const GfMatrix4d &proj, int width, int height,
                      TfTokenVector const &renderTags, HdPunkRayLens const &lens,
-                     const GfMatrix4d *viewClose = nullptr, float exposureScale = 1.f);
+                     const GfMatrix4d *viewClose = nullptr, float exposureScale = 1.f,
+                     const std::vector<std::string> &aovs = {});
     void StopRender() { _session.Stop(); }
     punkray::PbrtSession &GetSession() { return _session; }
     int GetSpp() const;

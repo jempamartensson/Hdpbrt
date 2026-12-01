@@ -260,6 +260,7 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
         _hasDepth = false;
         _hasIds = false;
         _hasAlpha = false;
+        _aovs.clear();
         _displayTitle = outputPfm;
     }
     _outputPfm = outputPfm;
@@ -536,6 +537,12 @@ bool PbrtSession::Snapshot(std::vector<float> *out, int *width, int *height,
     return true;
 }
 
+void PbrtSession::SnapshotAovs(std::map<std::string, std::vector<float>> *aovs) const
+{
+    std::lock_guard<std::mutex> lock(_imageMutex);
+    *aovs = _aovs;
+}
+
 // --- display server -------------------------------------------------------
 
 static bool _ReadString(const uint8_t *&p, const uint8_t *end, std::string *s)
@@ -603,6 +610,7 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
             : channel == "primId"     ? 4
             : channel == "instanceId" ? 5
             : channel == "A"          ? 6
+            : channel.compare(0, 4, "aov:") == 0 ? 7
                                       : -1;
     if (c < 0)
         return;
@@ -617,6 +625,12 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
     std::lock_guard<std::mutex> lock(_imageMutex);
     if (x < 0 || y < 0 || x + w > _width || y + h > _height)
         return;
+    std::vector<float> *aov = nullptr;
+    if (c == 7) {
+        aov = &_aovs[channel.substr(4)];
+        if (aov->size() != size_t(_width) * _height)
+            aov->assign(size_t(_width) * _height, 0.f);
+    }
     const float *v = (const float *)p;  // may be unaligned; copy per value
     for (int j = 0; j < h; ++j)
         for (int i = 0; i < w; ++i) {
@@ -631,6 +645,8 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
                 _instanceIds[pix] = f;
             else if (c == 6)
                 _alpha[pix] = f;
+            else if (c == 7)
+                (*aov)[pix] = f;
             else
                 _image[pix * 3 + c] = f;
         }
@@ -639,7 +655,7 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
             _hasDepth = true;
         else if (c == 6)
             _hasAlpha = true;
-        else
+        else if (c == 4 || c == 5)
             _hasIds = true;
         return;  // the RGB channels bump the version
     }

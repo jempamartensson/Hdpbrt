@@ -980,7 +980,8 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
                                        const GfMatrix4d &proj, int width, int height,
                                        TfTokenVector const &renderTags,
                                        HdPunkRayLens const &lens, const GfMatrix4d *viewClose,
-                                       float exposureScale)
+                                       float exposureScale,
+                                       const std::vector<std::string> &aovs)
 {
     if (width <= 0 || height <= 0 || _tempDir.empty())
         return false;
@@ -1062,6 +1063,13 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     // guides from the first hit); the viewport shows it once pbrt is done.
     if (GetSetting<bool>(HdPunkRaySettingsTokens->denoise, false))
         os << " \"bool punkraydenoise\" true";
+    // GPUPLAN L15.1: first-hit AOVs the render vars ask for.
+    if (!aovs.empty()) {
+        os << " \"string punkrayaovs\" [";
+        for (const std::string &a : aovs)
+            os << " " << HdPunkRay_Quote(a);
+        os << " ]";
+    }
     os << "\n";
     os << "Sampler " << HdPunkRay_Quote(GetSetting<std::string>(HdPunkRaySettingsTokens->sampler,
                                                              "zsobol"))

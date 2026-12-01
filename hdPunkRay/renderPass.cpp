@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 PXR_NAMESPACE_OPEN_SCOPE
 
@@ -56,7 +57,23 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 // Render Settings LOP) comes with aovSettings and is named by the user (e.g.
 // "C"); its meaning is its sourceName/sourceType. Without settings, Hydra's
 // own AOV names apply (the viewport's color, depth, primId, instanceId).
-enum class _AovKind { Color, Depth, PrimId, InstanceId, Other };
+// First-hit AOVs come from pbrt's film ("string punkrayaovs", world space);
+// CamDepth is pbrt's camera-space z (render vars "Pz"/"depth"; Hydra's own
+// depth AOV is NDC).
+enum class _AovKind { Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Other };
+
+// The pbrt film AOV and its component count, or nullptr.
+static const char *_PbrtAov(_AovKind k, int *n)
+{
+    switch (k) {
+    case _AovKind::P: *n = 3; return "P";
+    case _AovKind::N: *n = 3; return "N";
+    case _AovKind::Ng: *n = 3; return "Ng";
+    case _AovKind::Albedo: *n = 3; return "albedo";
+    case _AovKind::UV: *n = 2; return "uv";
+    default: *n = 0; return nullptr;
+    }
+}
 
 static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
 {
@@ -96,6 +113,18 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
     if (source == "C" || source == "Ci" || source == "color" || source == "beauty" ||
         source == HdAovTokens->color.GetString())
         return _AovKind::Color;
+    if (source == "P")
+        return _AovKind::P;
+    if (source == "N")
+        return _AovKind::N;
+    if (source == "Ng")
+        return _AovKind::Ng;
+    if (source == "albedo")
+        return _AovKind::Albedo;
+    if (source == "uv" || source == "st")
+        return _AovKind::UV;
+    if (source == "Pz" || source == "depth")
+        return _AovKind::CamDepth;
     if (source == HdAovTokens->primId.GetString())
         return _AovKind::PrimId;
     if (source == HdAovTokens->instanceId.GetString())
@@ -130,6 +159,11 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
 
     // Find the color AOV.
     HdPunkRayRenderBuffer *color = nullptr, *depth = nullptr;
+    // GPUPLAN L15.1: buffers filled from pbrt's AOVs (and camera depth), with
+    // the value where nothing was hit for camera depth.
+    struct AovOut { HdPunkRayRenderBuffer *pb; _AovKind kind; float noHit; };
+    std::vector<AovOut> aovOuts;
+    std::vector<std::string> aovNames;
     HdPunkRayRenderBuffer *primId = nullptr, *instanceId = nullptr;
     HdRenderPassAovBindingVector bindings = state->GetAovBindings();
     static const bool debug = HdPunkRay_HasEnv("DEBUG");
@@ -162,6 +196,20 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         if (!pb)
             continue;
         const _AovKind kind = _ClassifyAov(b);
+        int nComp = 0;
+        if (const char *name = _PbrtAov(kind, &nComp)) {
+            aovOuts.push_back({pb, kind, 0.f});
+            if (std::find(aovNames.begin(), aovNames.end(), name) == aovNames.end())
+                aovNames.push_back(name);
+            continue;
+        }
+        if (kind == _AovKind::CamDepth && HdGetComponentCount(pb->GetFormat()) == 1) {
+            float noHit = std::numeric_limits<float>::infinity();
+            if (b.clearValue.IsHolding<float>())
+                noHit = b.clearValue.UncheckedGet<float>();
+            aovOuts.push_back({pb, kind, noHit});
+            continue;
+        }
         if (kind == _AovKind::Color && !color)
             color = pb;
         else if (kind == _AovKind::Depth && !depth &&
@@ -319,7 +367,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                          proj != _proj || lens != _lens || shutterChanged ||
                          viewClose != _viewClose || exposureScale != _exposureScale ||
                          dw != _dataWindow ||
-                         renderTags != _renderTags;
+                         renderTags != _renderTags || aovNames != _aovNames;
     if (changed) {
         _pending = true;
         _lastSceneVersion = sceneVersion;
@@ -332,6 +380,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         _viewOpen = viewOpen;
         _dataWindow = dw;
         _renderTags = renderTags;
+        _aovNames = aovNames;
         _changeTime = _Now();
         color->SetConverged(false);
     }
@@ -340,7 +389,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     if (_pending && (!_started || _Now() - _lastStart > 0.1)) {
         _pending = false;
         _started = _delegate->StartRender(GetRenderIndex(), _viewOpen, _proj, w, h,
-                                          _renderTags, _lens, &_viewClose, _exposureScale);
+                                          _renderTags, _lens, &_viewClose, _exposureScale,
+                                          _aovNames);
         _lastStart = _Now();
         _imageVersion = 0;
     }
@@ -348,7 +398,11 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     punkray::PbrtSession &session = _delegate->GetSession();
     int iw = 0, ih = 0;
     const bool wantIds = primId || instanceId;
-    if (session.Snapshot(&_image, &iw, &ih, &_imageVersion, depth ? &_depth : nullptr,
+    bool wantCamDepth = false;
+    for (const AovOut &o : aovOuts)
+        wantCamDepth |= o.kind == _AovKind::CamDepth;
+    if (session.Snapshot(&_image, &iw, &ih, &_imageVersion,
+                         depth || wantCamDepth ? &_depth : nullptr,
                          wantIds ? &_primIds : nullptr, wantIds ? &_instanceIds : nullptr,
                          &_alpha)) {
         if (debug)
@@ -360,6 +414,38 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
             const bool hasAlpha = _alpha.size() == size_t(iw) * ih;
             color->WriteRGB(_image.data(), iw, ih, dw.GetMinX(), dw.GetMinY(),
                             hasAlpha ? _alpha.data() : nullptr);
+            // GPUPLAN L15.1: render vars from pbrt's AOVs, and camera depth
+            // (before the viewport's depth turns _depth into NDC).
+            if (!aovOuts.empty()) {
+                if (!_aovNames.empty())
+                    session.SnapshotAovs(&_aovData);
+                const size_t np = size_t(iw) * ih;
+                for (const AovOut &o : aovOuts) {
+                    int n = 1;
+                    if (o.kind == _AovKind::CamDepth) {
+                        if (_depth.size() != np)
+                            continue;
+                        _aovScratch.resize(np);
+                        for (size_t i = 0; i < np; ++i)
+                            _aovScratch[i] = std::isfinite(_depth[i]) ? _depth[i] : o.noHit;
+                    } else {
+                        const std::string name = _PbrtAov(o.kind, &n);
+                        _aovScratch.assign(np * n, 0.f);
+                        bool have = true;
+                        for (int c = 0; c < n && have; ++c) {
+                            auto it = _aovData.find(name + "." + std::to_string(c));
+                            have = it != _aovData.end() && it->second.size() == np;
+                            if (have)
+                                for (size_t i = 0; i < np; ++i)
+                                    _aovScratch[i * n + c] = it->second[i];
+                        }
+                        if (!have)
+                            continue;
+                    }
+                    o.pb->WriteChannels(_aovScratch.data(), n, iw, ih, dw.GetMinX(),
+                                        dw.GetMinY());
+                }
+            }
             if (depth && _depth.size() == size_t(iw) * ih) {
                 if (debug) {
                     float lo = 1e30f, hi = -1e30f; size_t hits = 0;
@@ -392,6 +478,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
 
     _converged = !_pending && (!_started || session.IsFinished());
     color->SetConverged(_converged);
+    for (const AovOut &o : aovOuts)
+        o.pb->SetConverged(_converged);
 }
 
 PXR_NAMESPACE_CLOSE_SCOPE
