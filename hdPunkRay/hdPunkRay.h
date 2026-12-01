@@ -483,6 +483,7 @@ protected:
     int _dicingMaxTriangles = -1;
     // GPUPLAN L13: nested-dielectric priority (Karma's: 0 = highest), -1 = unset.
     int _dielectricPriority = -1;
+    bool _renderHidden = false;  // karma:object:rendervisibility "" (GPUPLAN L10.3)
     mutable bool _warnedNoUV = false;  // displacement without uvs
     bool _instanced = false;
     VtArray<TfToken> _categories;

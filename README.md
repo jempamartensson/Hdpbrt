@@ -176,8 +176,10 @@ Texture baking: Houdini's Karma Bake LOP works with Punk Ray (render its setting
 `-R HdPunkRayRendererPlugin`): the low res mesh's outgoing light, lighting-only (diffuse) passes
 normals/positions, ambient occlusion and coverage are baked into its uv space, one image per
 UDIM tile, on the CPU or GPU, with the LOP's edge padding and normal-map ranges. So far the
-"single" mode (baking the mesh itself); high-to-low tracing, tangent-space normals and the
-other utility maps come next.
+"single" mode (baking the mesh itself) and high-to-low ("trace", optionally with a cage):
+tangent-space normals (MikkTSpace), displacement and vector displacement maps and the high
+mesh's lighting baked onto the low mesh. Cavity, curvature, thickness and shader exports come
+later.
 Curves can be rendered as real tube meshes (`pbrt:curveTessellate`, on the Render Geometry
 Settings LOP's pbrt tab; `pbrt:curveSides` / `pbrt:curveSteps` set the tessellation): round tubes,
 or flat strips for curves with normals, with true thickness and self-shadowing up close. Curves

@@ -69,8 +69,20 @@ float HdPunkRay_FarDepth() { return HdPunkRay_ReversedDepth() ? 0.f : 1.f; }
 // pbrt's punkray:occlusion), Coverage ("Af", the film's alpha); "__bake_P" is P.
 enum class _AovKind {
     Color, Depth, PrimId, InstanceId, P, N, Ng, Albedo, UV, CamDepth, Diag, Lpe, Occlusion,
-    Coverage, Other
+    Coverage, BakeMap, Other
 };
+
+// GPUPLAN L10.3: the Karma Bake LOP's tangent-space and displacement maps,
+// pbrt's AOVs against the low mesh's frames (zeros outside a bake).
+static const char *_BakeMapAov(std::string const &source, int *n)
+{
+    *n = 3;
+    if (source == "Nt") return "punkray:bakeNt";
+    if (source == "Vd") return "punkray:bakeVd";
+    if (source == "Vdt") return "punkray:bakeVdt";
+    if (source == "Ds") { *n = 1; return "punkray:bakeDs"; }
+    return nullptr;
+}
 
 static const char *const _diagAovs[] = {"punkray:pathDepth", "punkray:nan",
                                         "punkray:variance", "punkray:sampleCount",
@@ -138,6 +150,7 @@ static const char *_PbrtAov(_AovKind k, HdRenderPassAovBinding const &b, int *n)
     case _AovKind::Albedo: return "albedo";
     case _AovKind::UV: *n = 2; return "uv";
     case _AovKind::Occlusion: *n = 1; return "punkray:occlusion";
+    case _AovKind::BakeMap: return _BakeMapAov(_AovSetting(b, "sourceName"), n);
     case _AovKind::Diag: {
         *n = 1;
         const std::string source = _AovSetting(b, "sourceName");
@@ -199,6 +212,9 @@ static _AovKind _ClassifyAov(HdRenderPassAovBinding const &b)
         return _AovKind::Occlusion;
     if (source == "Af")
         return _AovKind::Coverage;
+    int bakeN;
+    if (_BakeMapAov(source, &bakeN))
+        return _AovKind::BakeMap;
     if (source == "N")
         return _AovKind::N;
     if (source == "Ng")
@@ -604,7 +620,8 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
                 // A scalar map (occlusion, coverage) fills a color buffer's RGB.
                 const int comps = int(HdGetComponentCount(o.pb->GetFormat()));
                 if (n == 1 && comps > 1 &&
-                    (o.kind == _AovKind::Occlusion || o.kind == _AovKind::Coverage)) {
+                    (o.kind == _AovKind::Occlusion || o.kind == _AovKind::Coverage ||
+                     o.kind == _AovKind::BakeMap)) {
                     const int m = std::min(comps, 3);
                     _aovScratch.resize(np * m);
                     for (size_t i = 0; i < np; ++i)

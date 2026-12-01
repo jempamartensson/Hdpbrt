@@ -422,8 +422,14 @@ struct _Builder {
                      name.find("709") != std::string::npos)
                 primaries = "srgb";
         } else {
+            // Hydra (Houdini 22's USD) hands UsdUVTexture's sourceColorSpace
+            // over as "colorSpace:file".
             VtValue cs = _Param(*up, "sourceColorSpace");
-            const TfToken t = cs.IsHolding<TfToken>() ? cs.UncheckedGet<TfToken>() : TfToken();
+            if (cs.IsEmpty())
+                cs = _Param(*up, "colorSpace:file");
+            const TfToken t = cs.IsHolding<TfToken>() ? cs.UncheckedGet<TfToken>()
+                              : cs.IsHolding<std::string>() ? TfToken(cs.UncheckedGet<std::string>())
+                                                             : TfToken();
             if (t == "raw") {
                 encoding = "linear";
                 primaries = working;

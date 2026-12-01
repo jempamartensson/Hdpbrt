@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (77 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (78 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -453,6 +453,23 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    each texel lists the triangles overlapping it (2D separating axes, CSR `texelStart`/
    `texelTris`); a sample inside none gets no ray, so coverage is the uv layout's (Karma's Af)
    and values at partly covered texels are premultiplied (Karma's padding un-premultiplies).
+78. High-to-low baking (GPUPLAN L10.3): `punkraybake` `"string mode" "trace"` (Karma's trace
+   mode): GenerateRay returns P_low along -N (or, with `"string cagefilename"` + `"float
+   cagexform"`, a mesh with the low mesh's triangles, along cage point -> low point); the
+   integrator calls `PunkRayRetarget(ray, closest)`, which probes both ways along that line
+   (each probe starting `bias` behind P_low, so a coincident high surface is found; surfaces
+   without a material, i.e. USD lights, are passed), takes the nearer hit within `"float
+   tracemax"` and restarts the ray just outside it, still pointing back: every integrator, AOV
+   and LPE then bakes the high surface. Volpath/path in `EvaluatePixelSample` (no ray: no
+   sample), wavefront in `CPUAggregate::PunkRayBakeRetarget` after GenerateCameraRays (none:
+   camera weight 0, ray sent off the scene). Film AOVs `punkray:bakeNt` / `bakeVd` / `bakeVdt` /
+   `bakeDs` (Karma's Nt, Vd, Vdt, Ds): the texel's mean hit point and normal against the low
+   mesh's frame at the texel centre (`PunkRayBakeFrame`: P, N, MikkTSpace T, B = sign N x T;
+   computed by the camera for the film, `RGBFilm::SetPunkRayBakeFrames`). Nt = (n.T, n.B, n.N)
+   (raw; Karma's LOP shifts it to 0..1), Vd = hit - P_low (world), Vdt in (T, B, N), Ds = |Vd|
+   (Karma averages per-sample distances: differs on texels where the high surface crosses the
+   low one). MikkTSpace: `src/ext/mikktspace` (Cycles' copy, Apache-2.0), only included by
+   `util/punkraymikk.cpp` (it defines a `uint` macro; `LIKELY` defined there).
 
 ## Done in the 2026-11-22 session
 
@@ -648,8 +665,10 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   colors near the AP1 primaries can't be reached by pbrt's smooth spectra (ACEScg (1,0,0)
   light -> (0.90, 0.18, 0.01), reflectance -> (0.63, 0.14, 0.00)); everything inside Rec.709
   round-trips within 1%. The Blender add-on warns when a file's working space isn't ACEScg;
-  Houdini needs an ACEScg OCIO config (`$OCIO`, e.g. `$HFS/packages/ocio/cg-config-*.ocio`),
-  Houdini 22's default config is Rec.709.
+  Houdini needs an ACEScg OCIO config (`$OCIO`, e.g. `$HFS/packages/ocio/cg-config-*.ocio`);
+  Houdini 22.0.508's own default is that ACES cg-config (scene_linear ACEScg; checked
+  2026-12-01 with PyOpenColorIO in hython, OCIO unset), and husk converts color render vars
+  to the EXR's lin_rec709 on save (see Texture baking).
 - Houdini op: images (done 2026-11-26, Houdini flavor): texture files (UsdUVTexture, MaterialX
   image nodes) and rect/dome light textures that start with `op:` (COP nodes, with Houdini's
   `{output}`, `[frame]`, `(xres,yres)` modifiers) are cooked with the HDK's
@@ -962,7 +981,33 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   ours matches it. Test: `hython tests/bake/bake_utility.py [--mode ...] [--karma]` (scenes
   made by the karmatexturebaker LOP itself). Not yet: Nt and the other tangent-space maps
   (MikkTSpace frames, with high-to-low in L10.3; Punk Ray translates no normal maps, so a
-  single-mode Nt would be flat), Cv/Th/Cu/Eg/Rn, shader exports (`export_*`), denoise filter. Side finding: with
+  single-mode Nt would be flat), Cv/Th/Cu/Eg/Rn, shader exports (`export_*`), denoise filter.
+  L10.3 (high-to-low, pbrt patch 78): bake mode `trace` writes `"string mode" "trace"` with
+  `bake_trace_bias` / `bake_trace_max` (global values only; attribute/texture variants warn) and
+  the cage (`bake_cage`, mode `cagetopology`; `cageuv` warns and matches by topology). The LOP
+  hides the low and cage meshes with `primvars:karma:object:rendervisibility` "": Punk Ray now
+  leaves such prims out of the scene (`_renderHidden`; other visibility strings warn), their
+  PLYs still feed the camera. Every visible mesh is "high" (the LOP's `bake_high` list and
+  trace sets warn). Render vars Nt, Vd, Vdt, Ds (`_BakeMapAov`; Ds fills RGB). Karma's
+  conventions, measured with the LOP (`tests/bake/bake_trace.py` docstring): rays along the low
+  normal or cage line, hits on either side, Nt raw = (n.T, n.B, n.N) with B along dP/dv. Tests:
+  `hython tests/bake/bake_trace.py [--mode ...] [--karma]` (analytic sphere cap over a floor:
+  P, N, Nt, Vd, Vdt, Ds within 1.2e-3, lit beauty 0.5; cage Vd exact; vs Karma on a curved
+  low/high sphere pair: Nt 0.0000, Vd/Vdt 0.0008, Ds 0.0016) and `tests/bake/bake_roundtrip.py`
+  (the "done when": a baked combined-diffuse texture as emission re-renders the diffuse within
+  0.05%, cpu / cpu-wf / gpu). Found on the way: (1) Hydra hands UsdUVTexture's
+  `sourceColorSpace` over as `colorSpace:file`: `raw` was ignored (fixed in material.cpp; it
+  matters for EXRs with chromaticities, e.g. husk's). (2) husk converts color-typed render vars
+  (color3f/color4f/color3h, LPE or raw; not float3) from scene_linear (ACEScg in Houdini
+  22.0.508's default config) to the EXR's lin_rec709 unless the var sets
+  `driver:parameters:aov:husk:output_colorspace`, for Karma as for Punk Ray; tests comparing
+  colors with known values must set it or expect Rec.709. (3) pbrt turns an image used as an
+  illuminant (emission textures, image lights) into a spectrum with the image's own color
+  space's illuminant: a Rec.709 image emits D65 white, bluish in an ACEScg render (R 0.96, B
+  1.095 for a mid grey); Karma converts with Bradford. Not fixed yet (planned as the next pbrt
+  patch). (4) Only the first render var with the beauty's source gets it (others stay 0).
+  Punk Ray shades meshes without authored normals flat, Karma smooths them (the pyramid test).
+ Side finding: with
   `pbrt:workingSpace lin_rec709`, husk's EXR came out as if converted ACEScg -> Rec.709 (pbrt's
   PFM was right); not looked into.
 - Curves as tubes (GPUPLAN L14 A, 2026-12-01, delegate only): `pbrt:curveTessellate` (or a

@@ -8,10 +8,9 @@ uniform white dome. Along the normal the outgoing radiance is exactly the
 albedo, so each tile's bake must reproduce the gradient image (8x8 block means
 within noise; the outermost texels also see the repeating texture across the uv
 seam under texture filtering, so they're left out), with coverage 1 inside.
-The scene is in Punk Ray's default ACEScg: raw texture values are ACEScg and the
-colour AOV is ACEScg, written unconverted by husk.
-(With pbrt:workingSpace lin_rec709, husk's EXR came out converted as if from
-ACEScg to Rec.709, 2026-12-01; not a bake issue, not looked into yet.)
+The scene is in Punk Ray's default ACEScg: the raw texture's values are ACEScg,
+and the colour var asks husk to write ACEScg (husk otherwise converts colour
+vars from scene_linear ACEScg to Rec.709 on save).
 
   hython tests/bake/bake_single.py [--mode cpu|cpu-wf|gpu] [--out DIR]
 """
@@ -109,6 +108,8 @@ for udim in (1001, 1002):
     v.GetSourceTypeAttr().Set('raw')
     v.GetPrim().CreateAttribute('driver:parameters:aov:name', Sdf.ValueTypeNames.String,
                                 custom=True).Set('C')
+    v.GetPrim().CreateAttribute('driver:parameters:aov:husk:output_colorspace',
+                                Sdf.ValueTypeNames.String, custom=True).Set('ACEScg')
     prod.GetOrderedVarsRel().AddTarget(v.GetPath())
     rs.GetProductsRel().SetTargets([prod.GetPath()])
 st.GetRootLayer().Save()

@@ -993,25 +993,30 @@ std::string HdPunkRayRenderDelegate::_BakeCamera(HdRenderIndex *index) const
     const std::string mode = GetSetting<std::string>(modeTok, "");
     if (mode.empty() || !index)
         return {};
-    if (mode != "single")
+    // GPUPLAN L10.3: "trace" finds the high meshes (everything visible: the
+    // LOP hides the low and cage meshes with karma:object:rendervisibility "")
+    // along the low mesh's normals.
+    const bool trace = mode == "trace";
+    if (mode != "single" && !trace)
         PUNKRAY_WARN("Texture baking: bake mode \"%s\" isn't supported yet; baking the low "
                      "res mesh itself (\"single\")", mode.c_str());
-    const std::string low = GetSetting<std::string>(lowTok, "");
-    HdPunkRayGeom const *geom = nullptr;
-    if (SdfPath::IsValidPathString(low)) {
-        const SdfPath lowPath(low);
-        // The prim itself, or the first mesh under it (as Karma's baker looks
-        // for uvs on the children).
+    // The prim itself, or the first mesh under it (as Karma's baker looks for
+    // uvs on the children).
+    auto findMesh = [&](std::string const &path) -> HdPunkRayGeom const * {
+        if (!SdfPath::IsValidPathString(path))
+            return nullptr;
+        const SdfPath root(path);
         for (SdfPath const &id : index->GetRprimIds()) {
-            if (!id.HasPrefix(lowPath))
+            if (!id.HasPrefix(root))
                 continue;
             auto const *g = dynamic_cast<HdPunkRayGeom const *>(index->GetRprim(id));
-            if (g && !g->BakePly(nullptr).empty()) {
-                geom = g;
-                break;
-            }
+            if (g && !g->BakePly(nullptr).empty())
+                return g;
         }
-    }
+        return nullptr;
+    };
+    const std::string low = GetSetting<std::string>(lowTok, "");
+    HdPunkRayGeom const *geom = findMesh(low);
     if (!geom) {
         PUNKRAY_WARN("Texture baking: no mesh at \"%s\" (the bake's Low Res Mesh)", low.c_str());
         return {};
@@ -1034,6 +1039,42 @@ std::string HdPunkRayRenderDelegate::_BakeCamera(HdRenderIndex *index) const
     c << "Camera \"punkraybake\" \"string filename\" " << HdPunkRay_Quote(ply)
       << " \"integer udim\" " << (udim >= 1001 && udim <= 9999 ? udim : 1001)
       << " \"float meshxform\" " << HdPunkRay_Matrix(geom->WorldXformAt(0.f));
+    if (trace) {
+        static const TfToken biasTok("karma:global:bake_trace_bias"),
+            biasOptTok("karma:global:bake_trace_bias_opt"), maxTok("karma:global:bake_trace_max"),
+            maxOptTok("karma:global:bake_trace_max_opt"), cageTok("karma:global:bake_cage"),
+            highTok("karma:global:bake_high");
+        for (TfToken const *opt : {&biasOptTok, &maxOptTok}) {
+            const std::string o = GetSetting<std::string>(*opt, "global");
+            if (!o.empty() && o != "global")
+                PUNKRAY_WARN("Texture baking: %s \"%s\" isn't supported yet; using the global "
+                             "value", opt->GetText(), o.c_str());
+        }
+        // A cage: rays along the line from its matching point (same faces)
+        // through the low point (Karma's "cagetopology").
+        static const TfToken cageModeTok("karma:global:bake_cagemode");
+        const std::string cagePath = GetSetting<std::string>(cageTok, "");
+        if (!cagePath.empty()) {
+            const std::string cageMode = GetSetting<std::string>(cageModeTok, "cagetopology");
+            if (cageMode != "cagetopology" && !cageMode.empty())
+                PUNKRAY_WARN("Texture baking: cage mode \"%s\" isn't supported yet; matching "
+                             "the cage by topology", cageMode.c_str());
+            if (HdPunkRayGeom const *cg = findMesh(cagePath))
+                c << " \"string cagefilename\" " << HdPunkRay_Quote(cg->BakePly(nullptr))
+                  << " \"float cagexform\" " << HdPunkRay_Matrix(cg->WorldXformAt(0.f));
+            else
+                PUNKRAY_WARN("Texture baking: no cage mesh at \"%s\"; tracing along the low "
+                             "res mesh's normals", cagePath.c_str());
+        }
+        if (!GetSetting<std::string>(highTok, "").empty())
+            PUNKRAY_WARN("Texture baking: the High Res Mesh list isn't supported yet; every "
+                         "visible mesh is traced");
+        char t[128];
+        snprintf(t, sizeof(t), " \"string mode\" \"trace\" \"float bias\" %.9g \"float tracemax\" %.9g",
+                 std::max(1e-6f, GetSetting<float>(biasTok, 1e-3f)),
+                 GetSetting<float>(maxTok, 1e17f));
+        c << t;
+    }
     return c.str();
 }
 

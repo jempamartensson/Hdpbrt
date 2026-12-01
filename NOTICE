@@ -39,6 +39,9 @@ Code from other projects in Punk Ray's own sources
   Technology License 1.0 (third_party/openusd/LICENSE.txt).
 - Cycles IES parser (third_party/cycles_ies): Copyright 2011-2022 Blender
   Foundation, Apache License 2.0, as vendored in OpenUSD 26.08.
+- MikkTSpace (pbrt-v4 src/ext/mikktspace): Copyright 2011 Morten S. Mikkelsen,
+  C++ version Copyright 2022 Blender Authors, Apache License 2.0, copied from
+  Cycles' third_party/mikktspace.
 - MaterialX noise (pbrt-v4 src/pbrt/util/punkraygraph.cpp): a transcription of
   MaterialX's mx_noise.glsl, derived from Open Shading Language, Copyright (c)
   2009-2010 Sony Pictures Imageworks Inc., et al., BSD 3-Clause (full text in

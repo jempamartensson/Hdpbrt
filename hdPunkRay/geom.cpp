@@ -29,6 +29,7 @@ TF_DEFINE_PRIVATE_TOKENS(_tokens, (displayColor)(displayOpacity)
                          ((pbrtDicingMaxTrianglesSop, "pbrt_dicingMaxTriangles"))
                          ((karmaDicingQuality, "karma:object:dicingquality"))
                          ((karmaDielectricPriority, "karma:object:dielectricpriority"))
+                         ((karmaRenderVisibility, "karma:object:rendervisibility"))
                          ((pbrtDielectricPriority, "pbrt:dielectricPriority"))
                          ((pbrtDielectricPrioritySop, "pbrt_dielectricPriority")));
 
@@ -348,7 +349,26 @@ void HdPunkRayGeom::_SyncDisplayColor(HdSceneDelegate *sd)
     const float priority = scalar({_tokens->karmaDielectricPriority,
                                    _tokens->pbrtDielectricPriority,
                                    _tokens->pbrtDielectricPrioritySop});
+    // GPUPLAN L10.3: Karma's render visibility; "" (no ray type sees it, as the
+    // Karma Bake LOP hides the low and cage meshes) leaves the prim out.
+    bool hidden = false;
+    HdPunkRayPrimvar rv = HdPunkRay_FindPrimvar(sd, id, {_tokens->karmaRenderVisibility});
+    if (rv.valid) {
+        std::string v;
+        if (rv.value.IsHolding<std::string>())
+            v = rv.value.UncheckedGet<std::string>();
+        else if (rv.value.IsHolding<TfToken>())
+            v = rv.value.UncheckedGet<TfToken>().GetString();
+        else if (rv.value.IsHolding<VtStringArray>() && !rv.value.UncheckedGet<VtStringArray>().empty())
+            v = rv.value.UncheckedGet<VtStringArray>()[0];
+        v.erase(std::remove_if(v.begin(), v.end(), ::isspace), v.end());
+        hidden = v.empty() || v == "-*";
+        if (!hidden && v != "*")
+            PUNKRAY_WARN("%s: karma:object:rendervisibility \"%s\" isn't supported (only all or "
+                         "nothing); visible", id.GetText(), v.c_str());
+    }
     std::lock_guard<std::mutex> lock(_mutex);
+    _renderHidden = hidden;
     _dielectricPriority = priority >= 0 ? (int)std::min(priority + 0.5f, 255.f) : -1;
     _irReflectance = irRefl;
     _reflectanceSpectrum = reflSpec;
@@ -452,7 +472,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
 {
     std::lock_guard<std::mutex> lock(_mutex);
     HdRprim const &prim = _Prim();
-    if (!_visible)
+    if (!_visible || _renderHidden)
         return;
     if (!renderTags.empty() &&
         std::find(renderTags.begin(), renderTags.end(), prim.GetRenderTag()) == renderTags.end())
