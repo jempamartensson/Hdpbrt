@@ -478,6 +478,12 @@ Intel Arc card: they're in `HWPLAN.md` (B).
   sensors with raw output, plus the raw-comparison test that validates the whole spectral chain.
 - L5. **Gaussian splats (3DGS).** Details below. A CPU version can start at any time; the GPU
   version needs H3, because it uses the same custom-primitive and filter machinery.
+- L10. **Texture baking** (UV camera: every integrator bakes unchanged). Details below.
+- L11. **Diagnostics**: live render view stats, EXR metadata, problems surfaced. Details below.
+- L12. **VDB in shading**: sample VDB volumes and VDB points at shading points. Details below.
+- L13. **Nested dielectrics** (priority-based). Details below.
+- L14. **Curves with real thickness and displacement** (tube tessellation, then exact round
+  curves). Details below.
 
 ### L2. Explicit GPU memory for discrete cards: design (2026-11-29, for Jens's OK before code)
 
@@ -899,6 +905,146 @@ built-in 5D Mark II curves.
 part of L9.3 (designed chip colours, pbrt's built-in 5D Mark II curves). L9.1, L9.4 and the
 acceptance tests that need measured spectra or real captures wait for the rig and target.
 
+### L10. Texture baking (added 2026-12-01)
+
+Bake what a surface looks like into its UV space: beauty, diffuse or full lighting, albedo,
+normals, AO, and high-to-low detail (normal/displacement from a high-res mesh onto a low one).
+
+**Approach: a UV camera.** A new camera `punkrayuv` maps film pixels to texels of one target mesh
+instead of to screen positions. Before rendering, the mesh's UV triangles are rasterized into a
+texel map (texel -> surface point p, normal n, triangle id; empty texels flagged). For each
+pixel sample the camera returns a ray that starts at `p + n*eps` and points along `-n` with a
+`tMax` just past the surface, so the first hit is the surface itself and the integrator continues
+as usual. The radiance the "camera" sees is the surface's outgoing radiance along `+n`, so every
+integrator (volpath, CPU wavefront, GPU) bakes with no integrator change: only the camera and the
+film's pixel layout are new. AOVs (albedo, normal, ids) come from the existing first-hit guides.
+- Lighting-only bakes (diffuse, or "no view-dependent terms") need a flag that evaluates the
+  BSDF's diffuse lobes only; full beauty bakes glossy as seen along `+n`.
+- High-to-low: the ray starts on a cage (`p + n*cageDistance`) and may hit a different mesh (the
+  high-res one, which is made camera-invisible to everything else); normal/displacement maps are
+  then written from the hit's frame relative to the low mesh's tangent frame (MikkTSpace, as Blender,
+  Substance, Karma and game engines expect).
+- Edge padding (dilate a few texels into empty space) and UDIM tiles (one image per tile).
+- Delegate: render settings `pbrt:bake:target` (mesh prim), `pbrt:bake:uvSet` (default `st`),
+  `pbrt:bake:resolution`, `pbrt:bake:aovs`, `pbrt:bake:cage`; Houdini: a Render Settings tab and
+  husk output; Blender: Cycles-like bake panel later.
+- Check first what Karma's bake (Houdini 22 "Karma Bake" LOP/ROP) calls its settings, so Houdini
+  scenes made for Karma bake the same way. Don't guess the names.
+
+**Done when:** a lit test object baked to a texture and re-rendered with that texture as an
+emission-only material matches the normal render's diffuse within noise (CPU and GPU); baked
+tangent-space normals of a high-res sphere onto a low-res one match the analytic normals;
+padding and UDIMs checked.
+
+### L11. Diagnostics: live render view, EXR metadata, problem reporting (added 2026-12-01)
+
+Today the viewport gets almost nothing: `GetRenderStats` reports renderer name, elapsed time,
+device, and `percentDone` jumps from 0 to 100 at the end. pbrt's warnings end up in a log file.
+
+**L11.1 Live render view stats.** pbrt sends progress over the session socket (pass/spp done,
+total spp, samples/s, rays/s if cheap, memory host + GPU, stage: export, parse, BVH, render,
+denoise); the delegate puts them in `GetRenderStats` under the keys Houdini's viewport and husk
+show (check the Hydra render-stats keys Houdini 22 reads, e.g. `percentDone`, `totalClockTime`,
+`peakMemory`, stage/name keys; don't guess) and Blender's `update_stats`. Time to first pixel and
+per-stage times, also logged for L4 comparisons.
+
+**L11.2 EXR metadata.** First find which code writes the final EXR in each path (husk's writer,
+Blender, pbrt's own `--outfile`) and how a delegate adds metadata there (render-stats keys,
+`driver:parameters:OpenEXR:*` on the product, or pbrt's `ImageMetadata`). Write: Punk Ray
+version and git commit, pbrt patch count, device, integrator, spp, max depth, seed, render time
+per stage, peak memory, scene file, camera matrices (world-to-camera, NDC, as pbrt already does for
+its own EXRs), color space (ACEScg/linear Rec.709 chromaticities), denoise on/off, and L7/L8's
+film/sensor data (stock, EI, shutter, f-stop: already planned in L7).
+
+**L11.3 Better diagnostics.**
+- Problems surfaced where the artist looks: missing textures, unsupported shader nodes or
+  material fallbacks, ignored primvars, prims skipped, GPU fallback to CPU, out-of-memory
+  near-misses: counted per render, listed once in the Houdini/Blender console and in the stats
+  dictionary (e.g. `pbrt:warnings` with the first N), not buried in a log file.
+- Diagnostic AOVs: samples per pixel taken, time per pixel (heat map), path depth reached,
+  variance/noise estimate (feeds adaptive sampling later), NaN/Inf mask, ray-escape mask.
+- A `punkray --diagnose` report (or a delegate setting) that dumps scene stats: primitive and
+  light counts by type, texture memory, BVH build time and quality, instancing ratio.
+
+**Done when:** in the Houdini viewport the progress bar moves with the render and the HUD shows
+spp, time and memory; a husk EXR carries the metadata above (checked with `iinfo -v`); a scene
+with a missing texture and an unsupported node says so in Houdini's console; the diagnostic AOVs
+render on CPU and GPU (section 4 with `--aovs`).
+
+### L12. VDB in shading: sampling volumes and points at surface hits (added 2026-12-01)
+
+Surface (and volume) shaders read VDB data at the shading point, as Karma's VDB/volume-sample
+and point-cloud lookups do: e.g. colour a surface by a fluid's temperature, wetness from a
+particle sim, or attributes carried by VDB points.
+
+**L12.1 Volume sampling.** A pbrt texture `punkrayvdbsample` (float or RGB): file, grid name, space
+(world/object, so the VDB can move with its prim), filter (nearest/trilinear), default outside
+the grid. It reuses the NanoVDB loading the `nanovdb` medium already has (patch 35,
+`punkray_vdb2nvdb`). Delegate: the Houdini/MaterialX node that does this (look up Karma's node
+and its inputs; don't guess), mapped like other texture nodes, CPU and GPU (NanoVDB already runs
+on the GPU).
+
+**L12.2 Point sampling.** VDB points (OpenVDB `PointDataGrid`, as Houdini writes them) converted
+to NanoVDB points: the bundled NanoVDB (ABI 32.3) has point grids; check that
+`punkray_vdb2nvdb` can convert `PointDataGrid` with its attributes, else write the points to
+pbrt's own kd-tree format. Lookup: k nearest points or all within a radius, returning a
+weighted average of an attribute (or the count/density). Same node mapping question as L12.1.
+On the GPU a fixed-size k-NN on the NanoVDB index; cost is the risk (bound k and radius).
+
+**Done when:** a sphere coloured by `punkrayvdbsample` from Houdini's sample cloud.vdb matches the
+same lookup done in Python (openvdb) at a few points; a points file's colour lookup matches a
+brute-force reference; both run on CPU and GPU (section 4).
+
+### L13. Nested dielectrics (added 2026-12-01)
+
+Glass with liquid inside, ice in a drink, bubbles: overlapping closed dielectrics need the
+interface IOR to be the ratio of the two media (e.g. water/glass), and the overlap volume must
+belong to one of them. Today every dielectric surface assumes air on the other side.
+
+**Approach: priority-based nested dielectrics (Schmidt and Budge 2002, as in Arnold, Karma and
+Cycles' "nested").** Each dielectric material gets an integer priority. Every path keeps a small
+stack of the media it is inside (material id, priority, IOR, and the interior medium for
+absorption). At a hit: if the surface's priority is lower than the stack's top, the hit is a
+false interface: skip it (continue the ray, counting the transition); else the interface IOR is
+eta_inside/eta_outside from the stack, and the stack is pushed/popped on transmission.
+- CPU volpath: the stack lives in the path loop. CPU wavefront and GPU: a fixed-size stack (4
+  entries) in the ray queues' SoA, so every queue carries it (memory and bandwidth cost: measure).
+- Shadow rays have to walk the same stack rule (or treat false interfaces as transparent).
+- Interior absorption (Beer-Lambert) with the stack's medium, so coloured liquid works without a
+  full volume.
+- Delegate: a per-material priority input (find the Karma/MaterialX name Houdini uses; don't
+  guess) and `pbrt:dielectricPriority` as fallback.
+
+**Done when:** a glass with water filling it to the glass wall (coincident or slightly overlapping
+surfaces) renders without the dark/bright rim of the naive version and matches a reference built
+with a single water/glass interface mesh; same on CPU wavefront and GPU (section 4).
+
+### L14. Curves with real thickness and displacement (feasibility checked 2026-12-01)
+
+Today: Hydra `BasisCurves` become pbrt `curve` shapes (`curves.cpp`): `ribbon` with normals,
+otherwise `cylinder`, which in pbrt is a flat camera-facing ribbon whose shading normal is bent
+to look round (`CurveType::Cylinder`). So curves have no real thickness (wrong silhouettes and
+self-shadowing up close, no refraction through a thick tube) and no displacement. NURBS curves
+aren't read (check what UsdImaging hands Hydra for `NurbsCurves`).
+
+It is possible, two ways that complement each other:
+- **A. Tessellate to tubes (thick curves, displacement).** The delegate (or pbrt at load time,
+  like the dicing path) sweeps each curve into a tube mesh: N sides (6-12, or screen-space from
+  the dicing rate) around a rotation-minimizing frame, width from the curve's widths, UVs (u
+  around, v along the curve) and curve primvars carried over. Then it is a mesh: real thickness,
+  the existing displacement (patches 39/40, scalar and vector, dicing) and deformation blur work
+  unchanged, on CPU and GPU (HIPRT hardware triangles). Cost: memory, so only for curves that ask
+  for it (`pbrt:curveTessellate`, automatically when the curve's material has displacement).
+  Caps on open ends.
+- **B. Exact round curves (thick hair without meshes).** A true swept-circle intersector
+  (Reshetov's phantom ray-hair intersector, as Embree's "round curves" and Cycles use) as a new
+  `CurveType::Round` for host and device. Correct silhouettes and self-shadowing for millions of
+  hairs at curve memory cost. No displacement (it is analytic); bump/normal maps only.
+
+Recommendation: A first (it gives displacement and thickness with code we already have), B when
+hair/fur quality matters. Test: a tube's silhouette and self-shadowing match a modelled tube mesh;
+a displaced curve matches the same displacement on the tessellated mesh in Karma.
+
 ## 5. Open questions (ask Jens when the phase is reached)
 
 1. ~~Phase S hardware~~: answered. A borrowed Intel Arc card goes in the expansion box
@@ -907,6 +1053,13 @@ acceptance tests that need measured spectra or real captures wait for the rig an
    asked in the report, default stays `cpu` until Jens decides.)
 3. **H3.6:** are deformation-blurred meshes common enough in production to optimize now (one BVH
    per time segment), or is the custom-primitive version enough?
+4. **L10-L14 order** (added 2026-12-01): which first? Suggested: L11 (diagnostics help every later
+   item), L13, L14 A, L10, L12.
+5. **L10:** which bakes matter most (beauty, lighting only, albedo, normals high-to-low, AO)?
+   Single UV tile first, or UDIMs from the start?
+6. **L12:** what is it for in practice (surface colour from a sim's fields, points as a
+   point-cloud lookup)? That decides k-NN vs radius queries and how much GPU work it's worth.
+7. **L14:** is displacement on curves the main need (then A), or thick round hair/fur (then B)?
 
 ## 6. Risks
 
@@ -987,3 +1140,4 @@ acceptance tests that need measured spectra or real captures wait for the rig an
 | 2026-11-29 | L2 | Done (iGPU; dGPU timings in HWPLAN A.5) | Option B in pbrt patch 61: \`--gpu-memory managed\|device\|host\|auto\` (auto: device on discrete GPUs). The scene arena (one address on host and device, uploaded before rendering, frozen after); film, queues, pixel state and stats stay managed (the host reads them). Scenes larger than VRAM stop with a message. Section 4 with every GPU render in device mode: 80/80 both ways. Images identical in managed, host and device modes (5 scenes, 64 spp). iGPU render times managed / host / device: glass shaderball 2.20 / 2.20 / 2.38 s, volume 5.6 / 5.6 / 5.2, pyro 1.70 / 1.70 / 1.41, displacement 3.40 / 3.40 / 3.42, 100 instanced lights 1.80 / 1.80 / 1.81 (host = managed here: the APU reads both from the same RAM; the PCIe effect needs a card). The shaderball's arena is 2.7 GB, 1.9 GB of it image textures (the same in managed memory). |
 | 2026-11-30 | L4 A | Done (pbrt patch 62) | `pbrt --serve`: initializes (tables, threads, GPU context, HIPRT build kernels: `PunkRayHiprtWarmUp` builds a 1-triangle and a 1-box geometry) and waits for the scene on stdin; the display connection opens with the scene. Found on the way: pbrt's progress-bar and display threads slept 250 ms in a loop that `Done()`/disconnect joined, so **every render ended with up to 0.25 s of sleep** (an empty CPU scene took 0.25 s, now < 10 ms): condition variables now. Measured on the glass shaderball (128x128, 1 spp; standalone): CPU 1.20 -> 0.97 s from the sleep fix alone, a CPU spare gains nothing more (process start is a few ms), so **spares are GPU only**: GPU 1.24 -> 0.88 s (tiny scene 0.34-0.49 -> 0.09-0.15 s). The delegate's session checked for pbrt's exit every 100 ms; 10 ms while a render runs. Through Hydra (`tests/restart/restart_timing.py`, camera orbit, includes the 100 ms debounce): GPU 1.34 -> 1.09 s, CPU 1.15 -> 1.07 s. `PUNKRAY_WARM_SPARE=0` off. |
 | 2026-11-30 | L4 B | Camera fast path done (pbrt patch 63); texture cache not built | `pbrt --serve --persistent` takes `render<TAB>log<TAB>scene` and `stop` on its stdin socket and answers `accepted`/`declined`/`done<TAB>ok\|stopped`. It keeps the world (CPU: `PunkRayCPUWorld` = media, textures, lights, aggregate; wavefront/GPU: the integrator with its queues) while a new scene differs only in Film/Camera/Sampler/transform lines before WorldBegin (`WorldKey`); then it parses just the header (render origin fixed to the world's: `punkrayWorldFromRender`), rebinds camera/film/sampler (`WavefrontPathIntegrator::PunkRayRebind`; same pixel bounds and first-hit needs, else declined) and renders. A fast-path render's allocations are captured (default pstd resource, now settable; `CUDATrackedMemoryResource::BeginCapture/FreeCaptured`) and freed after it: RSS flat over 40 moves (CPU 965 MB, GPU 1464 MB). Any other change: `declined`, the process exits and a new one (GPU: the spare) takes the scene, as before. `stop` is checked per tile (CPU) and per pass (wavefront): 0.07 s (CPU), 0.11 s (GPU). The delegate (`PbrtSession`) keeps the process, reads its replies in the display thread (draining the display stream before `done`, so the last A/Z/id pixels arrive), matches display updates by film file (the pid stays), and adds a counter of COP images rewritten in place to the world text. Hydra camera orbit on the shaderball: **GPU 1.42 -> 0.18 s, CPU 1.15 -> 0.18 s** per move (0.1 s of it the debounce). Fast-path images vs a cold render of the same file: 87% of pixels bit-identical, mean within 0.05%, mean abs difference 0.3-0.4% (the fixed render origin changes float rounding). Displaced meshes write camera-dependent dicing into the world, so those scenes still rebuild on every move. `PUNKRAY_PERSISTENT=0` starts a new pbrt for every render. Texture cache: needs the process to survive world changes (free a whole scene in place: pbrt never destroys scene objects, and Triangle/BilinearPatch keep global mesh lists); left for later. Live-viewport check found two use-after-frees, fixed before the push: the scene builder (whose transform cache holds the object-to-render transforms of analytic shapes and instances) died after the first render, so a sphere or point instancer faulted the GPU on the first move (meshes bake their transforms, so the mesh-only tests missed it); and `PunkRayRebind` read the previous fast-path film after it was freed (CPU wavefront, third move). Checked after the fix: an AddressSanitizer CPU build (`detect_stack_use_after_return=0`: ASan's fake stack breaks `-march=native` AVX-512 stores) runs sphere+instancer and shaderball sessions clean; the viewport scene matches cold renders exactly over 12 moves in CPU, CPU wavefront and GPU; Houdini picks after a 36° tumble 7/7 (CPU, GPU); live COP edits show; Typhoon materials 34/8/0, usdlux 326/328, linking 2/2/1 (unchanged); section 4 80/80 twice. |
+| 2026-12-01 | L10-L14 | Plan | Added texture baking (UV camera), diagnostics (live stats, EXR metadata, warnings, diagnostic AOVs), VDB volume/point sampling in shading, nested dielectrics (priority stack), curves with thickness and displacement (tube tessellation; exact round curves). Open questions 4-7. |
