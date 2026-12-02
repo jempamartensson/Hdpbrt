@@ -903,6 +903,112 @@ struct _MtlxMapper {
         d.otherParams = os.str();
     }
 
+    // MaterialX chiang_hair_bsdf -> pbrt "hair" (pbrt patch 83: per-lobe v, s and
+    // tints). A roughness input is (v, s) for its lobe: longitudinal variance
+    // and MaterialX's azimuthal s (pbrt's s carries sqrt(pi/8) on top). The
+    // helper nodes (chiang_hair_roughness, deon_hair_absorption_from_melanin,
+    // chiang_hair_absorption_from_color) are evaluated from their constant
+    // inputs; connected inputs below them aren't followed (a warning).
+    static bool _HairConst(const HdMaterialNode2 &h, const char *what) {
+        if (h.inputConnections.empty())
+            return true;
+        PUNKRAY_WARN("hdPunkRay: chiang hair: connected inputs on %s aren't followed yet; "
+                     "using their values", what);
+        return false;
+    }
+
+    GfVec2f HairRoughness(const HdMaterialNode2 &n, const std::string &input, GfVec2f def) {
+        TfToken out;
+        const HdMaterialNode2 *up = b.net.Upstream(n, TfToken(input), &out);
+        GfVec2f r = _Vec2(n, input.c_str(), def);
+        if (up && _Is(up, "ND_chiang_hair_roughness")) {
+            _HairConst(*up, "chiang_hair_roughness");
+            const float lr = std::min(std::max(_Float(*up, "longitudinal", 0.1f), 0.001f), 1.f);
+            const float ar = std::min(std::max(_Float(*up, "azimuthal", 0.2f), 0.001f), 1.f);
+            float v = 0.726f * lr + 0.812f * lr * lr + 3.7f * std::pow(lr, 20.f);
+            v *= v;
+            const float sv = 0.265f * ar + 1.194f * ar * ar + 5.372f * std::pow(ar, 22.f);
+            float scale = 1;
+            if (out == TfToken("roughness_TT"))
+                scale = _Float(*up, "scale_TT", 0.5f);
+            else if (out == TfToken("roughness_TRT"))
+                scale = _Float(*up, "scale_TRT", 2.f);
+            r = GfVec2f(v * scale * scale, sv);
+        } else if (up) {
+            PUNKRAY_WARN("hdPunkRay: chiang hair: %s from %s isn't supported; using its value",
+                         input.c_str(), up->nodeTypeId.GetText());
+        }
+        return GfVec2f(std::min(std::max(r[0], 0.001f), 1.f), std::min(std::max(r[1], 0.001f), 1.f));
+    }
+
+    GfVec3f HairAbsorption(const HdMaterialNode2 &n) {
+        const HdMaterialNode2 *up = b.net.Upstream(n, TfToken("absorption_coefficient"));
+        if (up && _Is(up, "ND_deon_hair_absorption_from_melanin")) {
+            _HairConst(*up, "deon_hair_absorption_from_melanin");
+            // The pigment colours are lin_rec709 (the nodedef's colorspace):
+            // to the working space, as Karma converts them.
+            const GfVec3f eu = t_workingSpace.FromRec709(
+                _Color(*up, "eumelanin_color", GfVec3f(0.657704f, 0.498077f, 0.254107f)));
+            const GfVec3f ph = t_workingSpace.FromRec709(
+                _Color(*up, "pheomelanin_color", GfVec3f(0.829444f, 0.67032f, 0.349938f)));
+            const float c = _Float(*up, "melanin_concentration", 0.25f);
+            const float red = _Float(*up, "melanin_redness", 0.5f);
+            const float melanin = -std::log(std::max(1.f - c, 1e-4f));
+            GfVec3f a;
+            for (int i = 0; i < 3; ++i)
+                a[i] = std::max(melanin * (1 - red) * -std::log(std::max(eu[i], 1e-6f)) +
+                                    melanin * red * -std::log(std::max(ph[i], 1e-6f)),
+                                0.f);
+            return a;
+        }
+        if (up && _Is(up, "ND_chiang_hair_absorption_from_color")) {
+            _HairConst(*up, "chiang_hair_absorption_from_color");
+            const GfVec3f col = _Color(*up, "color", GfVec3f(1));
+            const float bn = _Float(*up, "azimuthal_roughness", 0.2f);
+            const float b2 = bn * bn, b4 = b2 * b2;
+            const float fac = 5.969f - 0.215f * bn + 2.532f * b2 - 10.73f * b2 * bn +
+                              5.574f * b4 + 0.245f * b4 * bn;
+            GfVec3f a;
+            for (int i = 0; i < 3; ++i) {
+                const float l = std::log(std::min(std::max(col[i], 0.001f), 1.f)) / fac;
+                a[i] = l * l;
+            }
+            return a;
+        }
+        if (up)
+            PUNKRAY_WARN("hdPunkRay: chiang hair: absorption_coefficient from %s isn't "
+                         "supported; using its value", up->nodeTypeId.GetText());
+        GfVec3f a = _Color(n, "absorption_coefficient", GfVec3f(0));
+        for (int i = 0; i < 3; ++i)
+            a[i] = std::max(a[i], 0.f);
+        return a;
+    }
+
+    void Hair(const HdMaterialNode2 &n, HdPunkRayMaterialDesc &d) {
+        std::ostringstream os;
+        os.imbue(std::locale::classic());
+        d.type = "hair";
+        d.writeReflectance = false;
+        static const char *lobes[3] = {"R", "TT", "TRT"};
+        static const GfVec2f defs[3] = {GfVec2f(0.1f), GfVec2f(0.05f), GfVec2f(0.2f)};
+        for (int i = 0; i < 3; ++i) {
+            const GfVec2f r = HairRoughness(n, std::string("roughness_") + lobes[i], defs[i]);
+            os << " \"float v" << lobes[i] << "\" " << r[0] << " \"float s" << lobes[i]
+               << "\" " << r[1] * 0.626657069f;
+            const GfVec3f t = _Color(n, (std::string("tint_") + lobes[i]).c_str(), GfVec3f(1));
+            if (t != GfVec3f(1))
+                os << " \"rgb tint" << lobes[i] << "\" "
+                   << HdPunkRay_Rgb(GfVec3f(std::max(t[0], 0.f), std::max(t[1], 0.f),
+                                            std::max(t[2], 0.f)));
+        }
+        // cuticle_angle 0..1 -> MaterialX's alpha = c pi - pi/2; pbrt tilts the
+        // other way, so its alpha (degrees) is the negative.
+        const float alpha = -(_Float(n, "cuticle_angle", 0.5f) - 0.5f) * 180.f;
+        os << " \"float eta\" " << _Float(n, "ior", 1.55f) << " \"float alpha\" " << alpha
+           << " \"rgb sigma_a\" " << HdPunkRay_Rgb(HairAbsorption(n));
+        d.otherParams = os.str();
+    }
+
     void Map(const HdMaterialNode2 *n, HdPunkRayMaterialDesc &d) {
         std::ostringstream os;
         n = ThroughVdf(n);
@@ -975,6 +1081,8 @@ struct _MtlxMapper {
         } else if (_Is(n, "ND_add_bsdf")) {
             const HdMaterialNode2 *a = b.net.Upstream(*n, TfToken("in1"));
             Map(a ? a : b.net.Upstream(*n, TfToken("in2")), d);
+        } else if (_Is(n, "ND_chiang_hair_bsdf")) {
+            Hair(*n, d);
         } else if (_Is(n, "ND_sheen_bsdf")) {
             Sheen(*n, nullptr, d);
         } else if (_Is(n, "ND_subsurface_bsdf")) {

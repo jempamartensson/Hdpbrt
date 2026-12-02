@@ -200,6 +200,10 @@ void HdPunkRayRenderDelegate::_Init()
     std::string base = HdPunkRay_Getenv("TMPDIR");
     if (base.empty())
         base = std::filesystem::temp_directory_path().string();
+    // PUNKRAY_TMPDIR may name a directory that doesn't exist yet: make it (a
+    // missing one used to leave pbrt nowhere to write, and the render black).
+    std::error_code mkEc;
+    std::filesystem::create_directories(base, mkEc);
     // Remove directories left behind by crashed processes (punkray-<pid>-*, and
     // hdpbrt-<pid>-* from before the rename).
     std::error_code ec;
@@ -222,7 +226,7 @@ void HdPunkRayRenderDelegate::_Init()
     if (mkdtemp(buf.data()))
         _tempDir = buf.data();
     else
-        TF_RUNTIME_ERROR("hdPunkRay: cannot create a temp directory in %s", base.c_str());
+        PUNKRAY_WARN("cannot create a temp directory in %s: %s", base.c_str(), strerror(errno));
 }
 
 HdPunkRayRenderDelegate::~HdPunkRayRenderDelegate()

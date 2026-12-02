@@ -8,7 +8,8 @@
         [--plot out.png] [--glass glass.json]
 
 Input, surfaces from the scene side to the film:
-  * CSV/TSV (pasted from a patent or a book) with a header row. Columns (case
+  * CSV/TSV (pasted from a patent or a book) with a header row ('#' lines before
+    or between rows are comments). Columns (case
     and order free): radius, thickness, then glass (a catalogue name) or nd
     [and vd], then diameter or semi-diameter (sd). Radius "inf"/"flat" is a
     plane; a row whose radius is "stop" (or 0 with no glass) is the aperture
@@ -81,6 +82,8 @@ def apply_glass(s, catalogue):
 
 def read_csv(path, catalogue):
     text = open(path, encoding='utf-8-sig').read()
+    # '#' lines are comments (provenance notes above the header).
+    text = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('#'))
     dialect = csv.Sniffer().sniff(text.splitlines()[0], delimiters=',\t;')
     rows = list(csv.reader(io.StringIO(text), dialect))
     head = [h.strip().lower() for h in rows[0]]
