@@ -58,6 +58,19 @@ HdDirtyBits HdPunkRayMesh::GetInitialDirtyBitsMask() const
 
 namespace {
 
+// Hd_SmoothNormals follows the face winding as authored, but HdMeshUtil's
+// triangles are already flipped for leftHanded meshes (and so is the geometric
+// normal pbrt computes): flip the smooth normals to match, or they point
+// inside and pbrt turns the surface inside out (a subsurface walk then treats
+// every hit from outside as an exit).
+static void HdPunkRay_OrientSmoothNormals(const HdMeshTopology &topology, VtVec3fArray *n)
+{
+    if (topology.GetOrientation() != PxOsdOpenSubdivTokens->leftHanded)
+        return;
+    for (GfVec3f &v : *n)
+        v = -v;
+}
+
 template <typename T>
 VtArray<T> _Triangulated(HdMeshUtil &util, VtArray<T> const &src, HdType type)
 {
@@ -306,6 +319,7 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
             adjacency.BuildAdjacencyTable(&topology);
             normals = Hd_SmoothNormals::ComputeSmoothNormals(&adjacency, (int)points.size(),
                                                              points.cdata());
+            HdPunkRay_OrientSmoothNormals(topology, &normals);
             nInterp = HdInterpolationVertex;
         }
     }
@@ -488,6 +502,7 @@ void HdPunkRayMesh::_UpdateMotionPlys(std::vector<float> const &times) const
             VtVec3fArray sn = Hd_SmoothNormals::ComputeSmoothNormals(&adjacency,
                                                                      (int)pts.size(),
                                                                      pts.cdata());
+            HdPunkRay_OrientSmoothNormals(topo, &sn);
             n.resize(mo.source.size());
             for (size_t v = 0; v < mo.source.size(); ++v)
                 n[v] = sn[mo.source[v]];
