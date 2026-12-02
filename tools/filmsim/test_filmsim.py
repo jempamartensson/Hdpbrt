@@ -37,7 +37,8 @@ check('18% grey on mid-grey log H', abs(D[6, 1] - mid) < 1e-9, 'D_g %.4f at log 
 # Neutral greys: the code keeps a neutral exposure neutral at each stage
 # (equal print-layer densities after printer balance; equal reversal densities).
 # Colorimetric neutrality of the result is a property of the stock data (dye
-# shapes): reported only, since these stocks are synthetic.
+# shapes): checked for the shipped synthetic stocks from -5 to +3 stops (with
+# plain Gaussian dyes their shadows went blue, b/g 1.5 at -3 stops).
 import math as _m
 wl = neg.wl
 lamp = F.blackbody(wl, 3200.0)
@@ -51,6 +52,8 @@ check('print layer densities equal for greys (+-3)', spread < 0.05,
 grid, lut = F.build_density_lut(neg, prt, 64, (0, 0, 0))
 rgb = F.apply_lut(grid, lut, D[None])[0]
 print('info  print greys ACEScg (-3, 0, +3 stops): %s' % np.round(rgb[[3, 6, 9]], 4).tolist())
+c = np.abs(np.log(rgb[1:10][:, [0, 2]] / rgb[1:10][:, [1]])).max()
+check('print greys neutral (-5..+3 stops)', c < 0.10, 'max |log r/g, b/g| %.3f' % c)
 mono = np.all(np.diff(rgb[:, 1]) >= -1e-6)
 check('print brightness rises with exposure', mono, 'G %s' % np.round(rgb[::3, 1], 3))
 
@@ -60,6 +63,8 @@ check('reversal gets thinner with exposure', np.all(np.diff(Dr[:, 1]) < 0), str(
 gridr, lutr = F.build_density_lut(rev, None, 64, (0, 0, 0))
 rr = F.apply_lut(gridr, lutr, Dr[None])[0]
 print('info  reversal greys ACEScg (-3, 0, +3 stops): %s' % np.round(rr[[3, 6, 9]], 4).tolist())
+c = np.abs(np.log(rr[1:10][:, [0, 2]] / rr[1:10][:, [1]])).max()
+check('reversal greys neutral (-5..+3 stops)', c < 0.03, 'max |log r/g, b/g| %.3f' % c)
 check('reversal: base (D-min) is display white', abs(F.apply_lut(gridr, lutr, np.full((1, 1, 3), rev.dmin[0]))[0, 0, 1] - 1) < 0.05,
       'Y of D-min %.3f' % F.apply_lut(gridr, lutr, np.full((1, 1, 3), rev.dmin[0]))[0, 0, 1])
 

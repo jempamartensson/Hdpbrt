@@ -22,6 +22,13 @@ def gauss(c, fwhm, scale=1.0):
     return [scale * math.exp(-0.5 * ((l - c) / s) ** 2) for l in WL]
 
 
+def shoulder(c, fwhm, side):
+    """A Gaussian dye band that stays at its peak on one side ('lo': towards
+    the UV, 'hi': towards the infrared), as real yellow and cyan dyes do."""
+    s = fwhm / 2.35482
+    return [1.0 if (l < c if side == 'lo' else l > c) else math.exp(-0.5 * ((l - c) / s) ** 2) for l in WL]
+
+
 def curve(dmin, dmax, gamma, logh_mid, n=61, lo=-4.0, hi=2.0):
     """Logistic D(log H) with slope gamma at logh_mid."""
     xs = [lo + (hi - lo) * i / (n - 1) for i in range(n)]
@@ -101,7 +108,12 @@ def stock(name, kind, ei, illum, sens, gamma, dmin, dmax, dyes, mid=-1.0, grain=
 def main():
     os.makedirs(OUT, exist_ok=True)
     sens = [gauss(650, 70), gauss(545, 70), gauss(445, 60)]  # r g b layers
-    c, m, y = neutral_dyes(gauss(660, 100), gauss(550, 80), gauss(450, 70), 6000)
+    # Print dyes: neutral at density 1 under the projector, and still neutral
+    # in deep shadows (density 2-3), where light leaks through any gap between
+    # the dyes. Plain Gaussians left the violet-blue open: shadows went blue
+    # (b/g 1.5 three stops under). Yellow absorbing down into the UV and cyan
+    # out into the infrared keep a grey scale within ~7% from -5 to +3 stops.
+    c, m, y = neutral_dyes(shoulder(650, 140, 'hi'), gauss(545, 95), shoulder(455, 85, 'lo'), 6000)
     dyes_print = {'c': c, 'm': m, 'y': y, 'base': [0.03 for l in WL]}
     print_sens = [gauss(690, 40), gauss(550, 40), gauss(460, 40)]
     c, m, y = neutral_dyes(gauss(670, 120), gauss(545, 90), gauss(440, 80), 3200)
@@ -119,10 +131,11 @@ def main():
     prt = stock('Punk Ray synthetic print', 'print', 0, {'type': 'blackbody', 'cct': 3200},
                 print_sens, [2.8, 2.8, 2.8],
                 [0.05, 0.05, 0.05], [3.2, 3.2, 3.2], dyes_print, mid=0.0, grain=0.0)
+    # Reversal dyes shaped like the print's (viewed directly: grey within 1% from -5 to +3 stops).
     rev = stock('Punk Ray synthetic reversal (daylight)', 'reversal', 100,
                 {'type': 'daylight', 'cct': 5500}, sens, [1.8, 1.8, 1.8],
                 [0.1, 0.1, 0.1], [3.3, 3.3, 3.3],
-                dict(zip('cmy', neutral_dyes(gauss(660, 110), gauss(545, 85), gauss(445, 75), 5500)),
+                dict(zip('cmy', neutral_dyes(shoulder(650, 120, 'hi'), gauss(545, 105), shoulder(455, 95, 'lo'), 5500)),
                      base=[0.05 for l in WL]))
     # The print's mid grey is where it reaches density 1.0 (about 10% of
     # screen white), the usual aim for an 18% grey.
