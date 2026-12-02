@@ -52,15 +52,19 @@ class State:
         if mode == 'start':
             self.reset()
             if level >= 1:
-                self.say('Punk Ray: frame %s, %s, %s spp' % (
-                    info.get('frame', '?'), rs.get('pbrt:device', 'cpu'), rs.get('samples_per_pixel', '?')))
+                # No device here: it is only known once the render has started
+                # (the end line has it).
+                self.say('Punk Ray: frame %s, %s spp' % (
+                    info.get('frame', '?'), rs.get('samples_per_pixel', '?')))
             return
         if mode == 'end':
             if level >= 1:
                 peak = rs.get('system_memory', {}).get('peak')
                 ttfp = rs.get('time_to_first_pixel')
-                self.say('Punk Ray: %s, %s%s%s' % (
-                    stage.lower(), rs.get('renderProgressAnnotation') or _time(elapsed),
+                device = rs.get('engine') or rs.get('pbrt:device', '').split(' ')[0]
+                self.say('Punk Ray: %s%s, %s%s%s' % (
+                    stage.lower(), ' on %s' % device if device else '',
+                    rs.get('renderProgressAnnotation') or _time(elapsed),
                     ', first pixel %s' % _time(ttfp) if ttfp is not None else '',
                     ', peak memory %s' % _mem(peak) if peak else ''))
                 if level >= 3:
