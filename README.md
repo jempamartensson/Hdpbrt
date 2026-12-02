@@ -55,8 +55,7 @@ GPU=1 scripts/build.sh           # also punkray-hip (AMD GPUs, ROCm + HIPRT 3.2)
 
 GPU rendering (`pbrt:device` gpu) needs `punkray-hip`, built against ROCm (HIP 7) and HIPRT 3.2
 for the cards in `GPU_TARGETS` (default `gfx1151`, the Radeon 8060S). It renders with pbrt's
-wavefront integrator on the GPU and matches the CPU wavefront integrator on the test scenes;
-progress and design are in [GPUPLAN.md](GPUPLAN.md).
+wavefront integrator on the GPU and matches the CPU wavefront integrator on the test scenes.
 
 The Houdini flavor builds against `$HFS` (default `/opt/hfs22.0.508`). The Blender flavor builds
 against Blender's `libusd_ms.so` with OpenUSD v26.08 source headers and the generated

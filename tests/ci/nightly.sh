@@ -52,7 +52,7 @@ else
   say "build FAILED (build.log):"; tail -5 "$RUN/build.log" | tee -a "$summary"; exit 1
 fi
 
-# 2. Section 4 of GPUPLAN.md on the fresh binaries (run_all.sh builds pbrt_test too).
+# 2. The backend comparison on the fresh binaries (run_all.sh builds pbrt_test too).
 say "== tests/gpu/run_all.sh"
 CPU_BUILD="$WORK/build/pbrt" HIP_BUILD="$WORK/build/pbrt-hip" OUT="$RUN/gpu" J="$J" \
   "$ROOT/tests/gpu/run_all.sh" > "$RUN/gpu.log" 2>&1 || status=1

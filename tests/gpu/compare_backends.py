@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Compare pbrt backends on a set of scenes (GPUPLAN.md section 4).
+# Compare pbrt backends on a set of scenes (volpath vs wavefront, CPU vs GPU).
 #
 #   python3 tests/gpu/compare_backends.py SCENES.txt OUTDIR [--ref volpath] [--test wavefront]
 #       [--pbrt PATH] [--pbrt-test PATH] [--spp N] [--filter REGEX] [--force]

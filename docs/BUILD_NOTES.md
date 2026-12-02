@@ -463,8 +463,8 @@ memory); `PUNKRAY_GPU_TEXTURES=hardware` brings back CUDA/HIP texture objects.
 
 - `tests/typhoon/run_usdlux.sh`: Typhoon's usdlux regression suite (328 frames of every
   light type, intensity, exposure, color temperature, normalize, shaping, IES and visible
-  geometry) rendered with Punk Ray and compared with Typhoon's reference images. See CLAUDE.md
-  for the Typhoon setup.
+  geometry) rendered with Punk Ray and compared with Typhoon's reference images. The script's
+  header lists what it needs.
 - `hython tests/hydra_render.py HdPunkRayRendererPlugin out.png tests/motion_scene.usda 1`: the
   test scene with a moving sphere and point instances and a deforming quad, shutter 0..1,
   rendered at frame 1

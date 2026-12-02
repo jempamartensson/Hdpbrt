@@ -1,5 +1,5 @@
 # Live-viewport selection test (run from a 123.py startup script, see
-# CLAUDE.md). Builds a sphere, a ground box and a point instancer of three
+# docs/BUILD_NOTES.md). Builds a sphere, a ground box and a point instancer of three
 # cubes, switches the viewer to $VPT_RENDERER, waits $VPT_WAIT seconds, then
 # clicks the sphere and the middle instance and logs the scene graph selection
 # after each click to $VPT_OUT.log. The flipbook goes to $VPT_OUT.

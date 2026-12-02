@@ -1,5 +1,5 @@
 # Live-viewport test for an animated COP read through a LOP (run like vp_test.py,
-# see CLAUDE.md "Live-viewport test"): a Copernicus constant with red = $F/10 is
+# see docs/BUILD_NOTES.md "Live viewport test"): a Copernicus constant with red = $F/10 is
 # a Dome Light LOP's texture. The LOP authors op:/obj/copnet1/sky[<frame>], so
 # each frame is its own op: path. Flipbooks frames 3, 7, 3 to VPT_OUT with
 # _<i>_f<frame>; the background must read linear (F/10, 0.2, 0.2) (sRGB 149 /

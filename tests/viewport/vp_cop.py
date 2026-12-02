@@ -1,5 +1,5 @@
 # Live-viewport test for Houdini op: images (COP nodes), run from a startup
-# 123.py like vp_test.py (see CLAUDE.md, "Live-viewport test"). Builds a quad
+# 123.py like vp_test.py (see docs/BUILD_NOTES.md, "Live viewport test"). Builds a quad
 # textured from op:/obj/copnet1/checker and a dome lit by op:/obj/copnet1/sky,
 # flipbooks to VPT_OUT with _a, edits both COPs, waits VPT_WAIT seconds and
 # flipbooks _b. hdPunkRay must show the edit (orange sky, green checker) in _b.

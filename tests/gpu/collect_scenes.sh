@@ -1,6 +1,6 @@
 #!/bin/bash
-# Collect pbrt scenes for the backend comparison (compare_backends.py,
-# GPUPLAN.md section 4): hdPunkRay writes each USD test scene as a .pbrt (kept
+# Collect pbrt scenes for the backend comparison (compare_backends.py):
+# hdPunkRay writes each USD test scene as a .pbrt (kept
 # with PUNKRAY_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
 # scenes of tests/instanced_lights.
 #

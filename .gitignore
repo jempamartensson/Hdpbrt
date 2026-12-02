@@ -3,3 +3,9 @@ _work/
 install/
 blender/hydra_punkray/plugin
 __pycache__/
+
+# Local working notes and plans (not published)
+CLAUDE.md
+GPUPLAN.md
+HWPLAN.md
+RENAMEPLAN.md

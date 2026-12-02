@@ -1,6 +1,6 @@
 #!/bin/bash
-# GPUPLAN H6: build the CPU and HIP pbrt binaries and run section 4 of
-# GPUPLAN.md (volpath vs CPU wavefront, then CPU wavefront vs punkray-hip --gpu).
+# Build the CPU and HIP pbrt binaries and run the backend comparison
+# (volpath vs CPU wavefront, then CPU wavefront vs punkray-hip --gpu).
 # Run it after every pbrt patch that touches shared code.
 #
 #   tests/gpu/run_all.sh

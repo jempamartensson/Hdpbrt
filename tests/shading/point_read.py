@@ -10,7 +10,7 @@ Cases: every blend mode, maxpoints 2, linear falloff, rolloff 0.5 and 1.5, no
 pscale attribute, a float input through ND_extract, world vs object space on
 a moved quad. --karma also renders Karma and compares the same pixels.
 Colors stay inside Rec.709 (ACEScg colors near the AP1 primaries can't be
-reached by pbrt's spectra; CLAUDE.md, ACEScg).
+reached by pbrt's spectra).
 
   hython tests/shading/point_read.py [--mode cpu|cpu-wf|gpu] [--karma] [--out DIR]
 """

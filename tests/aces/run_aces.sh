@@ -5,8 +5,8 @@
 #
 # HYTHON (default "rez env houdini-22 hdpbrt -- hython"), HUSK_ENV (default
 # "rez env houdini-22 --"), OCIO_CG (default $HFS/packages/ocio/cg-config-*.ocio).
-# Prints Karma's and hdPunkRay's mean centre color per scene (see CLAUDE.md,
-# "Working color space ACEScg", for the expected agreement).
+# Prints Karma's and hdPunkRay's mean centre color per scene (expected: constant
+# albedo within 1-3%, textures about 2% redder, lights within 1%).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 : "${OUT:?work dir}"
