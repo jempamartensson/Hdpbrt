@@ -81,12 +81,14 @@ SETTINGS = [
 # Per-prim properties (same tuple layout; an optional 8th item: the setting this
 # one shows with, as (name, value)).
 LIGHT_SETTINGS = [
-    ('pbrt:spectrum', 'Spectrum', 'menu', 'rgb', ['rgb', 'band', 'blackbody'], 'Spectrum',
-     'rgb: the light\'s color (UsdLux). band: a Gaussian at Wavelength with FWHM Bandwidth (nm, '
+    ('pbrt:spectrum', 'Spectrum', 'menu', 'auto', ['auto', 'rgb', 'blackbody', 'band'], 'Spectrum',
+     'auto: blackbody when the light uses a color temperature, else rgb. rgb: the light\'s color '
+     '(UsdLux; a color temperature as an RGB on the Planckian locus). blackbody: a spectral black '
+     'body at the color temperature (infrared included), as bright as a white light, times the '
+     'color as a filter: a real tungsten or daylight spectrum, which the film and camera sensors '
+     'see differently from an RGB light. band: a Gaussian at Wavelength with FWHM Bandwidth (nm, '
      '360-1100), carrying the radiant power of a white light of the same intensity, so it can be '
-     'invisible infrared. blackbody: a spectral black body at the color temperature (infrared '
-     'included), as bright as a white light. The spectral modes ignore color; textured lights '
-     'stay RGB.'),
+     'invisible infrared; ignores color. Textured lights stay RGB.'),
     ('pbrt:wavelength', 'Wavelength (nm)', 'float', 850.0, (360, 1100), 'Spectrum',
      'Peak wavelength of a band light.', ('pbrt:spectrum', 'band')),
     ('pbrt:bandwidth', 'Bandwidth (nm)', 'float', 40.0, (1, 400), 'Spectrum',

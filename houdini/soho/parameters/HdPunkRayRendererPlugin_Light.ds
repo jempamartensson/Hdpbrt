@@ -24,13 +24,14 @@
         label   "Spectrum"
         type    string
         size    1
-        default { "rgb" }
+        default { "auto" }
         menu {
+            "auto" "auto"
             "rgb" "rgb"
-            "band" "band"
             "blackbody" "blackbody"
+            "band" "band"
         }
-        help    "rgb: the light's color (UsdLux). band: a Gaussian at Wavelength with FWHM Bandwidth (nm, 360-1100), carrying the radiant power of a white light of the same intensity, so it can be invisible infrared. blackbody: a spectral black body at the color temperature (infrared included), as bright as a white light. The spectral modes ignore color; textured lights stay RGB."
+        help    "auto: blackbody when the light uses a color temperature, else rgb. rgb: the light's color (UsdLux; a color temperature as an RGB on the Planckian locus). blackbody: a spectral black body at the color temperature (infrared included), as bright as a white light, times the color as a filter: a real tungsten or daylight spectrum, which the film and camera sensors see differently from an RGB light. band: a Gaussian at Wavelength with FWHM Bandwidth (nm, 360-1100), carrying the radiant power of a white light of the same intensity, so it can be invisible infrared; ignores color. Textured lights stay RGB."
         parmtag { "spare_category" "Spectrum" }
         parmtag { "uiscope" "viewport" }
         parmtag { "usdvaluetype" "token" }

@@ -130,28 +130,51 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
     float intensity = _Get<float>(sd, id, HdLightTokens->intensity, 1.f);
     float exposure = _Get<float>(sd, id, HdLightTokens->exposure, 0.f);
     GfVec3f color = _Get<GfVec3f>(sd, id, HdLightTokens->color, GfVec3f(1));
-    // The color is in the working space; a color temperature is computed in
-    // Rec.709 and converted (Karma does the same under an ACES config).
-    if (_Get<bool>(sd, id, HdLightTokens->enableColorTemperature, false))
-        color = GfCompMult(color, ws.FromRec709(_Blackbody(_Get<float>(
-                                      sd, id, HdLightTokens->colorTemperature, 6500.f))));
+    const bool colorTemperature =
+        _Get<bool>(sd, id, HdLightTokens->enableColorTemperature, false);
+    const float kelvin = _Get<float>(sd, id, HdLightTokens->colorTemperature, 6500.f);
+    // Image lights (rect light texture, dome texture) stay RGB.
+    bool textured = false;
+    if (_type == HdPrimTypeTokens->rectLight || _type == HdPrimTypeTokens->domeLight) {
+        VtValue tv = sd->GetLightParamValue(id, HdLightTokens->textureFile);
+        textured = tv.IsHolding<SdfAssetPath>() && !tv.UncheckedGet<SdfAssetPath>().GetAssetPath().empty();
+    }
     const bool normalize = _Get<bool>(sd, id, HdLightTokens->normalize, false);
     const float scale = intensity * std::exp2(exposure);
-    // pbrt:spectrum: "rgb" (color, as UsdLux), "band" (a Gaussian at
-    // pbrt:wavelength with FWHM pbrt:bandwidth, nm, carrying the radiant power
-    // of a white light of the same intensity: it can be invisible infrared or
-    // ultraviolet) or "blackbody" (pbrt's spectral black body at
-    // inputs:colorTemperature, luminance as a white light, infrared included).
-    // The spectral modes ignore color and color temperature; textured lights
-    // stay RGB.
-    const TfToken spectrumMode =
-        _Get<TfToken>(sd, id, TfToken("pbrt:spectrum"), TfToken("rgb"));
+    // pbrt:spectrum:
+    // - "auto" (default): "blackbody" when inputs:enableColorTemperature is on,
+    //   else "rgb". Image lights stay RGB.
+    // - "rgb": color (and a color temperature as an RGB on the Planckian locus,
+    //   computed in Rec.709 and converted, as USD's reference renderer and Karma).
+    // - "blackbody": pbrt's spectral black body at inputs:colorTemperature
+    //   (luminance as a white light, infrared included) times color as a
+    //   spectral filter (pbrt patch 84's punkrayspectrumtint). A real tungsten
+    //   or daylight spectrum, which matters for the film and camera sensors:
+    //   an RGB light only matches it for the CIE observer.
+    // - "band": a Gaussian at pbrt:wavelength with FWHM pbrt:bandwidth (nm),
+    //   carrying the radiant power of a white light of the same intensity (it
+    //   can be invisible infrared or ultraviolet); ignores color.
+    TfToken spectrumMode = _Get<TfToken>(sd, id, TfToken("pbrt:spectrum"), TfToken("auto"));
+    if (spectrumMode == "auto")
+        spectrumMode = TfToken(colorTemperature && !textured ? "blackbody" : "rgb");
+    if (textured && spectrumMode != "rgb") {
+        PUNKRAY_WARN("hdPunkRay: %s: pbrt:spectrum \"%s\" isn't available on an image light (RGB used)",
+                     id.GetText(), spectrumMode.GetText());
+        spectrumMode = TfToken("rgb");
+    }
     const bool bandLight = spectrumMode == "band", blackbodyLight = spectrumMode == "blackbody";
+    if (!bandLight && !blackbodyLight && spectrumMode != "rgb")
+        PUNKRAY_WARN("hdPunkRay: %s: pbrt:spectrum \"%s\" unknown (auto, rgb, blackbody, band)",
+                     id.GetText(), spectrumMode.GetText());
+    // The spectral filter of a black body (its color); the RGB path multiplies
+    // the color temperature in instead.
+    const GfVec3f tint = blackbodyLight ? color : GfVec3f(1);
     if (bandLight || blackbodyLight)
         color = GfVec3f(1);
-    else if (spectrumMode != "rgb")
-        PUNKRAY_WARN("hdPunkRay: %s: pbrt:spectrum \"%s\" unknown (rgb, band, blackbody)", id.GetText(),
-                spectrumMode.GetText());
+    else if (colorTemperature)
+        // The color is in the working space; a color temperature is computed
+        // in Rec.709 and converted (Karma does the same under an ACES config).
+        color = GfCompMult(color, ws.FromRec709(_Blackbody(kelvin)));
     // A light's emission parameter (L or I) for the color times scale v.
     auto emit = [&](const char *name, GfVec3f const &v) {
         std::ostringstream e;
@@ -160,11 +183,11 @@ void HdPunkRayLight::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDir
               << _BandSpectrum(_Get<float>(sd, id, TfToken("pbrt:wavelength"), 850.f),
                                _Get<float>(sd, id, TfToken("pbrt:bandwidth"), 40.f))
               << " \"bool punkraypowernormalize\" true \"float scale\" " << v[0];
-        else if (blackbodyLight)
-            e << " \"blackbody " << name << "\" "
-              << _Get<float>(sd, id, HdLightTokens->colorTemperature, 6500.f)
-              << " \"float scale\" " << v[0];
-        else
+        else if (blackbodyLight) {
+            e << " \"blackbody " << name << "\" " << kelvin << " \"float scale\" " << v[0];
+            if (tint != GfVec3f(1))
+                e << " \"rgb punkrayspectrumtint\" " << HdPunkRay_Rgb(tint);
+        } else
             e << " \"rgb " << name << "\" " << HdPunkRay_Rgb(v);
         return e.str();
     };

@@ -7,6 +7,12 @@ albedo_exrap1    0.6100 0.0699 0.0205       0.6356 0.1428 0.0041   (Karma ignore
 albedo_exr       0.6100 0.0699 0.0205       0.6242 0.0711 0.0203
 albedo_hdr       0.6100 0.0699 0.0205       0.6242 0.0711 0.0203
 albedo_png       0.6099 0.0699 0.0205       0.6242 0.0711 0.0203
-light_t3000      0.4382 0.2861 0.1155       0.4407 0.2871 0.1157
-light_t6500      0.3247 0.3130 0.3264       0.3255 0.3145 0.3276
+light_t3000      0.4382 0.2861 0.1155       0.4317 0.2880 0.1252   (black body since patch 84)
+light_t6500      0.3247 0.3130 0.3264       0.3183 0.3154 0.3537   (black body since patch 84)
 light_white      0.3169 0.3169 0.3169       0.3183 0.3183 0.3183
+
+# 2026-12-02, pbrt patch 84: colour-temperature lights are real black bodies
+# (pbrt:spectrum auto). Under ACEScg (white D60) they are absolute, about 8% bluer
+# than Karma, which adapts the Planckian RGB from D65 (Jens: physical, not
+# Karma-matched). Before (RGB path, now pbrt:spectrum rgb): t3000 0.4407 0.2871
+# 0.1157, t6500 0.3255 0.3145 0.3276. Albedo rows unchanged.

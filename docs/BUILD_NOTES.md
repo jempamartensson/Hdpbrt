@@ -108,8 +108,11 @@ Debug: `PUNKRAY_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
   shapes with pbrt's `interface` material, so they emit but don't block or shadow anything,
   and camera rays see them only with `visibleInPrimaryRay`; pbrt patch 10), dome (`infinite`;
   lat-long textures converted once to pbrt's equal-area layout with `imgtool makeequiarea`,
-  cached). intensity, exposure, color, colorTemperature (Gf Planckian locus in linear Rec.709,
-  normalized to luminance 1, as UsdLux/Typhoon), normalize (area lights: divide by the
+  cached). intensity, exposure, color, colorTemperature (since pbrt patch 84 a black-body
+  spectrum times color, `"rgb punkrayspectrumtint"`, luminance as white: `pbrt:spectrum` auto;
+  image lights and `pbrt:spectrum` rgb use the Gf Planckian locus in linear Rec.709,
+  normalized to luminance 1, as UsdLux/Typhoon; under ACEScg the black body is absolute,
+  about 5-10% bluer than Karma's adapted RGB, the same within 1.5% under Rec.709), normalize (area lights: divide by the
   world-space area; point lights: intensity L/4 = the sphere's), rect light textures
   (`inputs:texture:file`, tinted by color; u runs from +x to -x as in Typhoon). Distant
   lights follow the UsdLux spec: intensity is the radiance (nits) of a disc of angular

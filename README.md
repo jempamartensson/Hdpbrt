@@ -124,8 +124,12 @@ is ACEScg, so use an ACEScg OCIO config in Houdini (Houdini 22's default config 
 Rec.709; `$HFS/packages/ocio/cg-config-*.ocio` is ACEScg) and set Blender files' working space
 to ACEScg. Textures are read in their own color space (file metadata or the shader's, else
 sRGB/Rec.709 primaries) and converted, as Karma does.
-Lights and cameras can also work in nanometers: `pbrt:spectrum` band / blackbody on lights,
-`pbrt:sensor` bands on cameras (e.g. infrared false color, 360-1100 nm); in Houdini they are
+Lights with a color temperature emit a real black-body spectrum (times their color), so film
+and camera-sensor renders see true tungsten or daylight; under ACEScg (white D60) a 6500 K light
+reads slightly blue, where Karma adapts it to white (`pbrt:spectrum` = `rgb` gives the RGB
+version). Other lights stay RGB, which only matches a real light for the CIE observer: for film
+or sensor renders, light with color temperatures. Lights and cameras can also work in
+nanometers: `pbrt:spectrum` band / blackbody on lights, `pbrt:sensor` bands on cameras (e.g. infrared false color, 360-1100 nm); in Houdini they are
 on the pbrt tab of Light and Camera LOPs. For infrared, a material's diffuse reflectance above
 the red edge can be set with a float shader input `pbrt:irReflectance` (or per object with a
 constant primvar `pbrt_irReflectance`, e.g. a detail attribute in SOPs): foliage at about 0.6
