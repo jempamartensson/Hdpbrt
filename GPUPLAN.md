@@ -999,12 +999,13 @@ and point-cloud lookups do: e.g. colour a surface by a fluid's temperature, wetn
 particle sim, or attributes carried by VDB points.
 
 **L12.1 Volume sampling.** Karma has no volume-sample node outside VEX (`volumesamplefile`, which
-Hydra hands over as compiled code), so Punk Ray has its own MaterialX node `punkray_volumesample`
-(`houdini/materialx/punkray_volumesample.mtlx`: `ND_punkray_volumesample_float|vector3|color3`;
-inputs `file`, `grid` (default density / vel / Cd), `position` (defaultgeomprop Pobject),
-`filter` nearest|trilinear, `default`; output `out`), a Houdini VOP made from it with Houdini's
-`mtlx2hda.py` (`tools/make_punkray_vops.py` -> `houdini/otls/punkray_volumesample.hda`, "Punk Ray
-Volume Sample"). The delegate converts the grid with `punkray_vdb2nvdb --grid` (float/double or
+Hydra hands over as compiled code), so Punk Ray has its own MaterialX node, since L12.3 the
+volume mode of `punkray_vdbsample` (`houdini/materialx/punkray_vdbsample.mtlx`:
+`ND_punkray_vdbsample_float|vector3|color3`; inputs `mode` volume|points, `file`, `position`
+(defaultgeomprop Pobject), `default`; volume: `grid` (default density / vel / Cd), `filter`
+nearest|trilinear; output `out`), a Houdini VOP made from it with Houdini's `mtlx2hda.py`
+(`tools/make_punkray_vops.py` -> `houdini/otls/punkray_vdbsample.hda`, "Punk Ray VDB Sample", the
+other mode's parameters hidden). The delegate converts the grid with `punkray_vdb2nvdb --grid` (float/double or
 Vec3s/Vec3d, as "value") and writes pbrt's `punkrayvolumesample` texture (float or spectrum;
 NanoVDB SampleFromVoxels order 0/1 in index space, `default` outside the active bounds + half a
 voxel). Position as for L12.2 (object-space P primvar unless an ND_position says world).
@@ -1041,6 +1042,51 @@ as Karma.
 same lookup done in Python (hou.VDB) at the pixels; a points file's colour lookup matches a
 brute-force reference and Karma; both run on CPU and GPU (section 4). Done 2026-12-01 (pbrt patch
 80): `tests/shading/point_read.py` and `tests/shading/volume_sample.py` (cpu / cpu-wf / gpu).
+
+**L12.3 VDB points (Punk Ray VDB Sample, points mode).** Jens 2026-12-02: a real point lookup
+on VDB points (not rasterized to a volume), in our own node, merged with L12.1's volume node as a
+mode (`punkray_volumesample` was renamed `punkray_vdbsample` before it was ever pushed). Points
+mode reads a VDB points grid (`pointgrid`, empty = the first) with Karma's Point Read lookup and
+parameters (`attrib`, `radiusattrib`, `radius`, `radiusscale`, `maxpoints`, `linearfalloff`,
+`smoothrolloff`, `blendmode`) and `default` where no point is within the radius.
+- Why: VDB points are bucketed by voxel, so the tree is the spatial index (no kd-tree build),
+  and the conversion needs no HDK (`punkray_vdb2nvdb` is standalone: the Blender build can use
+  it too; Point Read's .bgeo path is Houdini only).
+- `punkray_vdb2nvdb --points in out grid attrib radiusattrib`: OpenVDB PointDataGrid -> NanoVDB
+  point grid (pbrt's bundled NanoVDB 32.3 has `GridClass::PointData`; its `openToNanoVDB`
+  converts it, decoding every codec to float32). Only P, attrib, radiusattrib and id are kept
+  (groups and other attributes dropped first). Houdini writes a float[3] attribute without type
+  info (e.g. Cd made in Python) as a float array with stride 3, which NanoVDB's converter would
+  copy one float of: such attributes are repacked as vec3s first.
+- pbrt: `PunkRayVdbPoints` (textures.h): the query's index-space box, leaf blocks (8^3) and then
+  voxels skipped when their box is farther than the current k-th candidate; points are
+  voxel-local offsets (index units) + the voxel coordinate, through the grid's map. The k-nearest
+  heap and Karma's blend are shared with the kd-tree (`PunkRayPointHeap`, util/punkraypoints.h).
+  Atop: in "id" order (else voxel order). Voxels are assumed close to cubic (the smallest side
+  bounds the search).
+- Tests: `tests/shading/point_sample.py` (point_read.py's 13 cases on VDB points through the
+  node, plus `default` and a coarse voxel size; shared model in `tests/shading/pointlib.py`): p99
+  <= 0.0018 cpu / cpu-wf / gpu. `tests/shading/point_scale.py`: the benchmark below.
+
+  Benchmark 2026-12-02 (`point_scale.py`, Ryzen AI Max+ 395 / gfx1151, 512x512 quad through a
+  unit cube of points, 16 spp, radius 3x the mean spacing, maxpoints 10; total = husk wall time
+  incl. the delegate's conversion; render and peak memory from Punk Ray's log, pbrt's load and
+  kd-tree build included; image means identical in every row):
+
+  | points | device | bgeo + kd-tree: total / render s, peak MiB | VDB points (8/voxel): total / render s, peak MiB |
+  |---|---|---|---|
+  | 1M | cpu | 1.8 / 0.8, 164 | 1.6 / 0.6, 69 |
+  | 1M | gpu | 2.4 / 1.4, 794 | 1.9 / 0.8, 765 |
+  | 10M | cpu | 5.6 / 4.3, 1331 | 1.9 / 0.7, 348 |
+  | 10M | gpu | 6.1 / 4.7, 1638 | 2.2 / 1.0, 1024 |
+  | 50M | cpu | 21.8 / 19.0, 6554 | 3.0 / 0.9, 1638 |
+  | 50M | gpu | 23.0 / 20.1, 6963 | 5.2 / 3.1, 2253 |
+
+  Voxel size at 10M (cpu): 8 points/voxel 1.9 s, voxel = r/4 2.5 s, voxel = 4r 2.8 s: the
+  default is the best of the three, and neither extreme is costly. The kd-tree path's time is
+  mostly the single-threaded build and the PRPOINT1 round trip; VDB points skip both, and use
+  about a quarter of the memory. The float32 decode (step 4 of the plan, keeping 16-bit P) wasn't
+  needed.
 
 ### L13. Nested dielectrics (added 2026-12-01)
 
@@ -1246,3 +1292,4 @@ part (wavefront/GPU queues carry one extra RGB per category).
 | 2026-12-01 | L10.3 | Done (pbrt patch 78) | High-to-low baking: `punkraybake` trace mode (rays along the low normal, or the cage line for Karma's `cagetopology`; both directions probed, nearest hit within `bake_trace_max`, the ray restarted just outside it so every integrator/AOV/LPE bakes the high surface; volpath and a wavefront aggregate pass, CPU/HIP/HIPRT), film AOVs Nt/Vd/Vdt/Ds against per-texel low frames (MikkTSpace, Cycles' Apache-2.0 header-only copy). Delegate: Karma's trace settings and cage, `karma:object:rendervisibility` "" leaves a prim out (the LOP's hidden low/cage). Karma's conventions measured with its own LOP (Nt = (n.T, n.B, n.N), B along dP/dv; hits on either side of the low mesh; Ds = |distance|). `tests/bake/bake_trace.py [--karma]`: analytic sphere cap over a floor (both signs of displacement) P/N/Nt/Vd/Vdt/Ds within 1.2e-3, beauty 0.5 exact, cage Vd exact; vs Karma on low/high spheres Nt 0.0000, Vd 0.0008, Ds 0.0016. `tests/bake/bake_roundtrip.py`: done-when check, a baked combined diffuse as an emission texture re-renders the diffuse (ratio 0.9995, every channel within 0.1%), cpu / cpu-wf / gpu. Found: UsdUVTexture `raw` arrives as `colorSpace:file` (was ignored; fixed); husk converts color vars ACEScg -> Rec.709 on save (Houdini 22.0.508's default OCIO is ACES); pbrt's image illuminants use the image's own white (D65 bluish in ACEScg) - next patch. Not yet: cageuv, bake_high lists / trace sets, per-attribute/texture bias and max distance, Cv/Th/Cu/Eg/Rn, shader exports. |
 | 2026-12-01 | L10.3 follow-up | Done (pbrt patch 79) | Images that emit light (image dome/portal/projection/area lights, emission textures) are converted to the working space with Bradford before they become illuminant spectra; pbrt used the image's own white (a Rec.709 image emitted D65 white, R 0.96 / B 1.095 in ACEScg). `tests/aces/image_illuminants.py`: an sRGB image as dome and as emission vs Karma under the ACES config, within 0.2% (cpu / cpu-wf / gpu); `bake_roundtrip.py` passes with husk's default Rec.709 output read back as an ordinary texture too. |
 | 2026-12-01 | L12 | Done (pbrt patch 80) | Jens: map Karma's Point Read exactly, plus our own volume node. Point Read (`kma_pcread`) measured from Karma CPU (L12.2: k nearest within the search radius, VEX smooth() falloff with rolloff and linear blend, 5 blend modes, Atop in point order); pbrt texture `punkraypointread` (kd-tree, bounded k <= 64, host-device), the delegate converts the geometry file with the HDK (`houdiniPoints.cpp`, GU_Detail). Object-space position: the mesh's points as a primvar (`__punkrayPobject`); world: the hit. `tests/shading/point_read.py`: 13 cases vs a brute-force model, p99 <= 0.0018, Karma (--karma) agrees within its noise. Volume Sample: our MaterialX node + VOP, `punkrayvolumesample` over NanoVDB (`punkray_vdb2nvdb --grid`); `tests/shading/volume_sample.py`: 8 cases (float, vector, nearest, default, object/world, extract, cloud.vdb) vs hou.VDB, p99 <= 0.0075 of range, means equal. Karma reads no VDB points (a .vdb loads as one packed prim). |
+| 2026-12-02 | L12.3 | Done (pbrt patch 81) | Jens: VDB points with a real point lookup, in our own node, merged with the volume node as a mode ("Punk Ray VDB Sample", `punkray_vdbsample`, mode volume\|points). `punkray_vdb2nvdb --points` (NanoVDB point grid, P/attrib/radius/id only, stride-3 floats repacked); pbrt `PunkRayVdbPoints` (leaf and voxel walk, heap and blend shared with the kd-tree). `tests/shading/point_sample.py` p99 <= 0.0018 cpu/cpu-wf/gpu; 50M points 3.0 s / 1.6 GB vs 21.8 s / 6.5 GB for bgeo (`point_scale.py`). |

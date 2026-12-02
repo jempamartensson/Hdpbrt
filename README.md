@@ -182,10 +182,13 @@ mesh's lighting baked onto the low mesh. Cavity, curvature, thickness and shader
 later.
 Shading from simulation data: Karma's Point Read node (Karma Material Builder) works in Punk Ray
 as in Karma (nearest points of a `.bgeo`/`.pc` file around the shading position, with its falloff
-and blend modes; Houdini only), and Punk Ray's own **Punk Ray Volume Sample** node reads a VDB
-grid (float or vector, nearest or trilinear) at the shading position, e.g. a surface coloured by
-a fluid's temperature. Both work in object space (moving with the prim) or world space, on the
-CPU and GPU. Karma can't render the Volume Sample node (Karma samples volumes only in VEX).
+and blend modes; Houdini only), and Punk Ray's own **Punk Ray VDB Sample** node reads a `.vdb` at
+the shading position in one of two modes: *volume* samples a grid (float or vector, nearest or
+trilinear), e.g. a surface coloured by a fluid's temperature; *points* reads VDB points with
+Point Read's lookup (falloff, blend modes, a default where no point is near). VDB points need no
+tree build, so they suit large point counts. Both work in object space (moving with the prim) or
+world space, on the CPU and GPU. Karma can't render the VDB Sample node (Karma samples volumes
+only in VEX and doesn't read VDB points).
 Curves can be rendered as real tube meshes (`pbrt:curveTessellate`, on the Render Geometry
 Settings LOP's pbrt tab; `pbrt:curveSides` / `pbrt:curveSteps` set the tessellation): round tubes,
 or flat strips for curves with normals, with true thickness and self-shadowing up close. Curves

@@ -906,6 +906,11 @@ public:
     // pbrt's "punkrayvolumesample" texture; cached per file, mtime and grid.
     // Empty on failure (warns).
     std::string GetVolumeGrid(const std::string &vdb, const std::string &grid);
+    // GPUPLAN L12.3: a VDB points grid (grid "" = the first) as a NanoVDB point
+    // grid for pbrt's "punkraypointread" (P, attrib, radattrib and id only);
+    // cached per file, mtime, grid and attributes. Empty on failure (warns).
+    std::string GetPointGrid(const std::string &vdb, const std::string &grid,
+                             const std::string &attrib, const std::string &radattrib);
     bool GetNanoVDB(const std::string &vdb, const std::string &densityGrid,
                     const std::string &temperatureGrid, std::string *nvdb, GfRange3d *bbox);
 

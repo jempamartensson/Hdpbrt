@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<!--
+  Punk Ray VDB Sample (GPUPLAN L12.1 and L12.3): a .vdb read at a position in
+  a surface shader. Punk Ray only (Karma samples volumes only in VEX and
+  doesn't read VDB points).
+
+  mode "volume": the grid `grid` (float or vector) sampled at the position;
+    filter nearest or trilinear; `default` outside the grid. E.g. a fluid's
+    temperature as surface color.
+  mode "points": the VDB points grid `pointgrid` (empty: the first), with
+    Karma's Point Read lookup: the `maxpoints` nearest points within `radius`,
+    each fading out over its `radiusattrib` (x `radiusscale`; no attribute:
+    over `radius`), `linearfalloff`/`smoothrolloff` as in VEX, blended by
+    `blendmode` (atop composites in "id" order if the points have it). Reads
+    `attrib` (float or vector); `default` where no point is within reach.
+
+  position: object space unless connected (MaterialX ND_position with space
+  world for world space). Houdini VOP: houdini/otls/punkray_vdbsample.hda
+  (tools/make_punkray_vops.py; it hides the other mode's parameters).
+-->
+<materialx version="1.39">
+  <nodedef name="ND_punkray_vdbsample_float" node="punkray_vdbsample" nodegroup="texture3d">
+    <input name="mode" type="string" uniform="true" value="volume" enum="volume,points" />
+    <input name="file" type="filename" uniform="true" value="" />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" />
+    <input name="default" type="float" value="0.0" />
+    <input name="grid" type="string" uniform="true" value="density" />
+    <input name="filter" type="string" uniform="true" value="trilinear" enum="nearest,trilinear" />
+    <input name="pointgrid" type="string" uniform="true" value="" />
+    <input name="attrib" type="string" uniform="true" value="density" />
+    <input name="radiusattrib" type="string" uniform="true" value="pscale" />
+    <input name="radius" type="float" uniform="true" value="0.1" />
+    <input name="radiusscale" type="float" uniform="true" value="1.0" />
+    <input name="maxpoints" type="integer" uniform="true" value="10" />
+    <input name="linearfalloff" type="float" uniform="true" value="0.0" />
+    <input name="smoothrolloff" type="float" uniform="true" value="1.0" />
+    <input name="blendmode" type="integer" uniform="true" value="0" enum="average,max,add,screen,atop" enumvalues="0,1,2,3,4" />
+    <output name="out" type="float" />
+  </nodedef>
+  <nodedef name="ND_punkray_vdbsample_vector3" node="punkray_vdbsample" nodegroup="texture3d">
+    <input name="mode" type="string" uniform="true" value="volume" enum="volume,points" />
+    <input name="file" type="filename" uniform="true" value="" />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" />
+    <input name="default" type="vector3" value="0.0, 0.0, 0.0" />
+    <input name="grid" type="string" uniform="true" value="vel" />
+    <input name="filter" type="string" uniform="true" value="trilinear" enum="nearest,trilinear" />
+    <input name="pointgrid" type="string" uniform="true" value="" />
+    <input name="attrib" type="string" uniform="true" value="v" />
+    <input name="radiusattrib" type="string" uniform="true" value="pscale" />
+    <input name="radius" type="float" uniform="true" value="0.1" />
+    <input name="radiusscale" type="float" uniform="true" value="1.0" />
+    <input name="maxpoints" type="integer" uniform="true" value="10" />
+    <input name="linearfalloff" type="float" uniform="true" value="0.0" />
+    <input name="smoothrolloff" type="float" uniform="true" value="1.0" />
+    <input name="blendmode" type="integer" uniform="true" value="0" enum="average,max,add,screen,atop" enumvalues="0,1,2,3,4" />
+    <output name="out" type="vector3" />
+  </nodedef>
+  <nodedef name="ND_punkray_vdbsample_color3" node="punkray_vdbsample" nodegroup="texture3d">
+    <input name="mode" type="string" uniform="true" value="volume" enum="volume,points" />
+    <input name="file" type="filename" uniform="true" value="" />
+    <input name="position" type="vector3" defaultgeomprop="Pobject" />
+    <input name="default" type="color3" value="0.0, 0.0, 0.0" />
+    <input name="grid" type="string" uniform="true" value="Cd" />
+    <input name="filter" type="string" uniform="true" value="trilinear" enum="nearest,trilinear" />
+    <input name="pointgrid" type="string" uniform="true" value="" />
+    <input name="attrib" type="string" uniform="true" value="Cd" />
+    <input name="radiusattrib" type="string" uniform="true" value="pscale" />
+    <input name="radius" type="float" uniform="true" value="0.1" />
+    <input name="radiusscale" type="float" uniform="true" value="1.0" />
+    <input name="maxpoints" type="integer" uniform="true" value="10" />
+    <input name="linearfalloff" type="float" uniform="true" value="0.0" />
+    <input name="smoothrolloff" type="float" uniform="true" value="1.0" />
+    <input name="blendmode" type="integer" uniform="true" value="0" enum="average,max,add,screen,atop" enumvalues="0,1,2,3,4" />
+    <output name="out" type="color3" />
+  </nodedef>
+</materialx>

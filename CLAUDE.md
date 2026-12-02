@@ -15,7 +15,7 @@ Full design and gotchas: `docs/BUILD_NOTES.md` (the same file as `~/dev/pbrt_hyd
 
 - `~/dev/pbrt_hydra/`: the working tree.
   - `Punk Ray/`: this repo (delegate source, `blender/hydra_punkray` add-on, patches, docs, tests).
-  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (80 commits, the same as `patches/`;
+  - `src/pbrt-v4`: pbrt-v4 at `20e41fd` plus branch `punkray` (81 commits, the same as `patches/`;
     regenerate from this repo with `git -C ../src/pbrt-v4 format-patch -q 20e41fd -o "$PWD/patches"`;
     a relative `-o` lands inside the pbrt checkout).
   - `src/OpenUSD-26.08`, `src/oneTBB-2022.3.0`, `src/usd-blender-generated`: headers for
@@ -493,6 +493,13 @@ protocol. The final image comes from the PFM pbrt writes. The pbrt patches are:
    `PunkRayShadePosition` (textures.h): `"string source"` space (the hit in the texture's space:
    world at world scope) | primvar (`"string primvar"`, e.g. the delegate's object-space P) |
    constant (`"float position"` [3]).
+
+81. VDB points in shading (GPUPLAN L12.3): `"punkraypointread"` also reads a NanoVDB point grid
+   (`"string filename"` ending in .nvdb, written by the delegate's `punkray_vdb2nvdb --points`;
+   `"string attrib"` / `"string radiusattrib"` name its blind data, "id" orders Atop):
+   `PunkRayVdbPoints` (textures.h) walks the leaves and voxels within the radius. The k-nearest
+   heap and blend are shared with the kd-tree cloud (`PunkRayPointHeap`, util/punkraypoints.h).
+   `"float default"` [3]: the value where no point is within the radius (0 by default).
 
 ## Done in the 2026-11-22 session
 
@@ -1054,18 +1061,24 @@ workflow with specularColor 0, or ior 1) must be pbrt `diffuse`, not coateddiffu
   with rolloff, 1 - d/R, linear), R = pscale x radiusscale (no pscale: the search radius), blend
   average / max / add / screen / atop (over, in point order); a missing attribute or no points
   read 0; Karma doesn't read VDB points (a .vdb loads as one packed prim). Volume sampling has no
-  Karma node outside VEX, so Punk Ray has its own MaterialX node `punkray_volumesample`
-  (`houdini/materialx/punkray_volumesample.mtlx`, VOP "Punk Ray Volume Sample" in
-  `houdini/otls/`, made by `tools/make_punkray_vops.py` with Houdini's mtlx2hda.py; Karma can't
-  render it): `GetVolumeGrid` runs `punkray_vdb2nvdb --grid` (float/double, Vec3s/Vec3d).
+  Karma node outside VEX, so Punk Ray has its own MaterialX node `punkray_vdbsample`
+  (`houdini/materialx/punkray_vdbsample.mtlx`, VOP "Punk Ray VDB Sample" in `houdini/otls/`,
+  made by `tools/make_punkray_vops.py` with Houdini's mtlx2hda.py, which also hides the other
+  mode's parameters; Karma can't render it; `_Builder::VdbSampleTexture`). Mode "volume":
+  `GetVolumeGrid` runs `punkray_vdb2nvdb --grid` (float/double, Vec3s/Vec3d). Mode "points"
+  (L12.3, 2026-12-02, pbrt patch 81): `GetPointGrid` runs `punkray_vdb2nvdb --points` (keeps P,
+  attrib, radiusattrib, id; repacks Houdini's stride-3 float attributes as vec3s) and the node
+  writes `punkraypointread` with Point Read's parameters (`PointQueryParams`, shared).
   Position for both: an `ND_position` node in world space -> the hit; object space (Point Read
-  connected to ND_position, Volume Sample unconnected) -> the mesh's points as primvar
+  connected to ND_position, VDB Sample unconnected) -> the mesh's points as primvar
   `__punkrayPobject` (`HdPunkRay_ObjectPPrimvar`, read by `HdPunkRay_FetchPrimvar` as `points`;
   meshes only, other shapes get 0); Point Read unconnected -> the input's constant (Karma's 0).
   Float inputs read one channel through `ND_extract_*`. Tests: `hython tests/shading/point_read.py
   [--mode ...] [--karma]` (vs a brute-force model of Karma's lookup, and Karma) and
   `tests/shading/volume_sample.py [--mode ...]` (vs hou.VDB's own sample/samplev/voxel, including
-  Houdini's cloud.vdb). Colors near the AP1 primaries in a Point Read file hit the ACEScg spectral
+  Houdini's cloud.vdb), `tests/shading/point_sample.py [--mode ...]` (VDB points through the node,
+  same model as point_read.py: `tests/shading/pointlib.py`) and the benchmark
+  `tests/shading/point_scale.py`. Colors near the AP1 primaries in a Point Read file hit the ACEScg spectral
   limit (below), as constants do.
 - Curves, points and subdivision (done 2026-11-22): `curves.cpp`, `points.cpp`,
   `subdiv.cpp`. All geometry rprims share `HdPunkRayGeom` (`geom.cpp`: transform samples,

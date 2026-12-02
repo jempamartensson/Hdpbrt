@@ -14,12 +14,24 @@
 // double, written as float) or vector (Vec3s/Vec3d, as Vec3f), written as
 // "value"; the grid's class (fog volume, level set) doesn't matter.
 //
+// --points (GPUPLAN L12.3, Punk Ray VDB Sample in points mode):
+//   punkray_vdb2nvdb --points in.vdb out.nvdb grid attrib radiusattrib
+// One VDB points grid (grid "" = the first) as a NanoVDB point grid (pbrt's
+// punkraypointread). Only P, attrib (float or vector), radiusattrib (float;
+// "" = none) and id (if present, for the Atop blend's order) are kept, so
+// the file holds only what the render reads. Attribute codecs (fixed-point
+// P, unit-range colours, truncated floats) are decoded to float32.
+//
 // Built with pbrt's own NanoVDB headers so the file version matches what pbrt
 // reads, against OpenVDB (Houdini's libopenvdb_sesi).
 #include <openvdb/openvdb.h>
+#include <openvdb/points/PointAttribute.h>
+#include <openvdb/points/PointDataGrid.h>
+#include <openvdb/points/PointGroup.h>
 #include <nanovdb/util/IO.h>
 #include <nanovdb/util/OpenToNanoVDB.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -88,8 +100,128 @@ static int convertOne(const std::string &in, const std::string &out, const std::
     return 0;
 }
 
+// --points in.vdb out.nvdb grid attrib radiusattrib
+static int convertPoints(const std::string &in, const std::string &out, const std::string &name,
+                         const std::string &attrib, const std::string &radattrib)
+{
+    namespace pts = openvdb::points;
+    openvdb::initialize();
+    openvdb::io::File file(in);
+    file.open(false);
+    pts::PointDataGrid::Ptr grid;
+    for (auto it = file.beginName(); it != file.endName(); ++it) {
+        if (!name.empty() && it.gridName() != name)
+            continue;
+        openvdb::GridBase::Ptr base = file.readGrid(it.gridName());
+        grid = openvdb::gridPtrCast<pts::PointDataGrid>(base);
+        if (grid || !name.empty())
+            break;
+    }
+    file.close();
+    if (!grid) {
+        if (name.empty())
+            fprintf(stderr, "punkray_vdb2nvdb: %s: no VDB points grid\n", in.c_str());
+        else
+            fprintf(stderr, "punkray_vdb2nvdb: %s: no VDB points grid \"%s\"\n", in.c_str(),
+                    name.c_str());
+        return 1;
+    }
+    auto leaf = grid->tree().cbeginLeaf();
+    if (!leaf) {
+        fprintf(stderr, "punkray_vdb2nvdb: %s: grid \"%s\" has no points\n", in.c_str(),
+                grid->getName().c_str());
+        return 1;
+    }
+    const pts::AttributeSet::Descriptor &desc = leaf->attributeSet().descriptor();
+    auto typeOf = [&](const std::string &n) {
+        const size_t i = desc.find(n);
+        return i == pts::AttributeSet::INVALID_POS ? std::string() : desc.valueType(i);
+    };
+    // The attribute to read: float or vector; a missing one reads 0 (the
+    // render warns), as Point Read.
+    const std::string at = typeOf(attrib), rt = typeOf(radattrib), it = typeOf("id");
+    if (!at.empty() && at != "float" && at != "vec3s") {
+        fprintf(stderr, "punkray_vdb2nvdb: %s: attribute \"%s\" is %s (float or vector only)\n",
+                in.c_str(), attrib.c_str(), at.c_str());
+        return 1;
+    }
+    if (!rt.empty() && rt != "float") {
+        fprintf(stderr, "punkray_vdb2nvdb: %s: radius attribute \"%s\" is %s (float only)\n",
+                in.c_str(), radattrib.c_str(), rt.c_str());
+        return 1;
+    }
+    // Houdini writes a tuple attribute that isn't typed as a vector or color
+    // (a float[3] Cd made without type info) as a float array with stride 3;
+    // NanoVDB's converter would copy one float per point. Repack it as vec3s
+    // (missing components 0).
+    std::string attribType = at;
+    if (at == "float") {
+        const openvdb::Index stride =
+            leaf->constAttributeArray(desc.find(attrib)).stride();
+        if (stride == 0) {
+            fprintf(stderr, "punkray_vdb2nvdb: %s: attribute \"%s\" has a varying size\n",
+                    in.c_str(), attrib.c_str());
+            return 1;
+        }
+        if (stride > 1) {
+            const std::string tmp = "__punkray_vec";
+            pts::appendAttribute<openvdb::Vec3f>(grid->tree(), tmp);
+            for (auto l = grid->tree().beginLeaf(); l; ++l) {
+                pts::AttributeHandle<float> src(l->constAttributeArray(attrib));
+                pts::AttributeWriteHandle<openvdb::Vec3f> dst(l->attributeArray(tmp));
+                for (auto i = l->beginIndexAll(); i; ++i) {
+                    openvdb::Vec3f v(0.f);
+                    for (openvdb::Index c = 0; c < std::min<openvdb::Index>(stride, 3); ++c)
+                        v[c] = src.get(*i, c);
+                    dst.set(*i, v);
+                }
+            }
+            pts::dropAttributes(grid->tree(), std::vector<std::string>{attrib});
+            pts::renameAttributes(grid->tree(), std::vector<std::string>{tmp},
+                                  std::vector<std::string>{attrib});
+            attribType = "vec3s";
+        }
+    }
+    const pts::AttributeSet::Descriptor &desc2 =
+        grid->tree().cbeginLeaf()->attributeSet().descriptor();
+    std::vector<std::string> drop;
+    for (const auto &kv : desc2.map()) {
+        const std::string &n = kv.first;
+        const bool keep = n == "P" || (n == attrib && !attribType.empty()) ||
+                          (n == radattrib && !rt.empty()) ||
+                          (n == "id" && (it == "int32" || it == "int64"));
+        if (!keep)
+            drop.push_back(n);
+    }
+    // Groups are attributes too (descriptor's group map): drop them first.
+    std::vector<std::string> groups;
+    for (const auto &kv : desc2.groupMap())
+        groups.push_back(kv.first);
+    if (!groups.empty())
+        pts::dropGroups(grid->tree(), groups);
+    std::vector<std::string> left;
+    for (const std::string &n : drop)
+        if (std::find(groups.begin(), groups.end(), n) == groups.end())
+            left.push_back(n);
+    if (!left.empty())
+        pts::dropAttributes(grid->tree(), left);
+    nanovdb::GridHandle<nanovdb::HostBuffer> h = nanovdb::openToNanoVDB(*grid);
+    std::vector<nanovdb::GridHandle<nanovdb::HostBuffer>> handles;
+    handles.push_back(std::move(h));
+    nanovdb::io::writeGrids(out, handles);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 7 && std::string(argv[1]) == "--points") {
+        try {
+            return convertPoints(argv[2], argv[3], argv[4], argv[5], argv[6]);
+        } catch (const std::exception &e) {
+            fprintf(stderr, "punkray_vdb2nvdb: %s\n", e.what());
+            return 1;
+        }
+    }
     if (argc == 5 && std::string(argv[1]) == "--grid") {
         try {
             return convertOne(argv[2], argv[3], argv[4]);

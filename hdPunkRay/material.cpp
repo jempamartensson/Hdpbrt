@@ -382,29 +382,66 @@ struct _Builder {
         return os.str();
     }
 
-    // GPUPLAN L12.1: Punk Ray's Volume Sample (ND_punkray_volumesample_*,
-    // houdini/materialx/punkray_volumesample.mtlx) as pbrt "punkrayvolumesample"
-    // over the grid converted to NanoVDB. Unauthored inputs take the
-    // nodedef's defaults (grid density / vel / Cd by output type).
-    std::string VolumeSampleTexture(const HdMaterialNode2 &n, const char *input, bool isColor,
-                                    int component) {
+    // Karma's Point Read parameters (shared by kma_pcread and VDB Sample's
+    // points mode; pbrt "punkraypointread").
+    std::string PointQueryParams(const HdMaterialNode2 &n) {
+        auto integer = [&](const char *p, int def) {
+            VtValue v = _Param(n, p);
+            if (v.IsHolding<int>()) return v.UncheckedGet<int>();
+            if (v.IsHolding<long>()) return int(v.UncheckedGet<long>());
+            if (v.IsHolding<float>()) return int(v.UncheckedGet<float>());
+            return def;
+        };
+        std::ostringstream os;
+        os << " \"float radius\" " << _Float(n, "radius", 0.1f) << " \"float radiusscale\" "
+           << _Float(n, "radiusscale", 1.f) << " \"integer maxpoints\" "
+           << integer("maxpoints", 10) << " \"float linearfalloff\" "
+           << _Float(n, "linearfalloff", 0.f) << " \"float smoothrolloff\" "
+           << _Float(n, "smoothrolloff", 1.f) << " \"integer blendmode\" "
+           << integer("blendmode", 0);
+        return os.str();
+    }
+
+    // GPUPLAN L12.1/L12.3: Punk Ray's VDB Sample (ND_punkray_vdbsample_*,
+    // houdini/materialx/punkray_vdbsample.mtlx). Volume mode: pbrt
+    // "punkrayvolumesample" over the grid converted to NanoVDB. Points mode:
+    // pbrt "punkraypointread" over the VDB points converted to a NanoVDB point
+    // grid. Unauthored inputs take the nodedef's defaults (grid density / vel /
+    // Cd and attrib density / v / Cd by output type).
+    std::string VdbSampleTexture(const HdMaterialNode2 &n, const char *input, bool isColor,
+                                 int component) {
         const std::string type = n.nodeTypeId.GetString();
         const bool scalar = TfStringEndsWith(type, "_float");
+        const bool color = TfStringEndsWith(type, "_color3");
         const std::string file = _AssetPath(_Param(n, "file"));
         if (file.empty() || !primvarTextures || !delegate)
             return {};
-        const std::string grid = NodeString(
-            n, "grid", scalar ? "density" : TfStringEndsWith(type, "_color3") ? "Cd" : "vel");
-        const std::string nvdb = delegate->GetVolumeGrid(file, grid);
+        const bool points = NodeString(n, "mode", "volume") == "points";
+        std::string nvdb, attrib;
+        const std::string radattrib = NodeString(n, "radiusattrib", "pscale");
+        if (points) {
+            attrib = NodeString(n, "attrib", scalar ? "density" : color ? "Cd" : "v");
+            nvdb = delegate->GetPointGrid(file, NodeString(n, "pointgrid", ""), attrib,
+                                          radattrib);
+        } else {
+            nvdb = delegate->GetVolumeGrid(
+                file, NodeString(n, "grid", scalar ? "density" : color ? "Cd" : "vel"));
+        }
         if (nvdb.empty())
             return {};
         const GfVec3f def = _Color(n, "default", GfVec3f(0.f));
         std::ostringstream os;
         const std::string name = prefix + "_" + input + std::to_string(texCount++);
-        os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"")
-           << " \"punkrayvolumesample\" \"string filename\" " << HdPunkRay_Quote(nvdb)
-           << " \"string filter\" " << HdPunkRay_Quote(NodeString(n, "filter", "trilinear"))
-           << " \"float default\" [" << def[0] << " " << def[1] << " " << def[2] << "]";
+        os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"");
+        if (points)
+            os << " \"punkraypointread\" \"string filename\" " << HdPunkRay_Quote(nvdb)
+               << " \"string attrib\" " << HdPunkRay_Quote(attrib)
+               << " \"string radiusattrib\" " << HdPunkRay_Quote(radattrib)
+               << PointQueryParams(n);
+        else
+            os << " \"punkrayvolumesample\" \"string filename\" " << HdPunkRay_Quote(nvdb)
+               << " \"string filter\" " << HdPunkRay_Quote(NodeString(n, "filter", "trilinear"));
+        os << " \"float default\" [" << def[0] << " " << def[1] << " " << def[2] << "]";
         if (!isColor)
             os << " \"integer component\" " << component;
         os << ShadePosition(n, true) << "\n";
@@ -419,13 +456,6 @@ struct _Builder {
     // channel a float input reads.
     std::string PointReadTexture(const HdMaterialNode2 &n, const char *input, bool isColor,
                                  int component) {
-        auto integer = [&](const char *p, int def) {
-            VtValue v = _Param(n, p);
-            if (v.IsHolding<int>()) return v.UncheckedGet<int>();
-            if (v.IsHolding<long>()) return int(v.UncheckedGet<long>());
-            if (v.IsHolding<float>()) return int(v.UncheckedGet<float>());
-            return def;
-        };
         const std::string file = _AssetPath(_Param(n, "file"));
         if (file.empty() || !primvarTextures || !delegate)
             return {};
@@ -439,12 +469,7 @@ struct _Builder {
         const std::string name = prefix + "_" + input + std::to_string(texCount++);
         os << "Texture " << HdPunkRay_Quote(name) << (isColor ? " \"spectrum\"" : " \"float\"")
            << " \"punkraypointread\" \"string filename\" " << HdPunkRay_Quote(points)
-           << " \"float radius\" " << _Float(n, "radius", 0.1f) << " \"float radiusscale\" "
-           << _Float(n, "radiusscale", 1.f) << " \"integer maxpoints\" "
-           << integer("maxpoints", 10) << " \"float linearfalloff\" "
-           << _Float(n, "linearfalloff", 0.f) << " \"float smoothrolloff\" "
-           << _Float(n, "smoothrolloff", 1.f) << " \"integer blendmode\" "
-           << integer("blendmode", 0);
+           << PointQueryParams(n);
         if (!isColor)
             os << " \"integer component\" " << component;
         // Unconnected: the input's value (0 by default), as Karma.
@@ -458,7 +483,7 @@ struct _Builder {
                         bool *fromPrimvar = nullptr, bool roughness = false) {
         TfToken output;
         const HdMaterialNode2 *up = net.Upstream(node, TfToken(input), &output);
-        // A float input reading one channel of a Point Read or Volume Sample
+        // A float input reading one channel of a Point Read or VDB Sample
         // (ND_extract_*).
         int component = 0;
         if (up && TfStringStartsWith(up->nodeTypeId.GetString(), "ND_extract_")) {
@@ -466,7 +491,7 @@ struct _Builder {
             const HdMaterialNode2 *src = net.Upstream(*up, TfToken("in"), &o);
             if (src && (src->nodeTypeId == TfToken("kma_pcread") ||
                         TfStringStartsWith(src->nodeTypeId.GetString(),
-                                           "ND_punkray_volumesample_"))) {
+                                           "ND_punkray_vdbsample_"))) {
                 VtValue i = _Param(*up, "index");
                 component = i.IsHolding<int>() ? std::clamp(i.UncheckedGet<int>(), 0, 2) : 0;
                 up = src;
@@ -482,8 +507,8 @@ struct _Builder {
             return {};
         if (up->nodeTypeId == TfToken("kma_pcread"))
             return PointReadTexture(*up, input, isColor, component);
-        if (TfStringStartsWith(up->nodeTypeId.GetString(), "ND_punkray_volumesample_"))
-            return VolumeSampleTexture(*up, input, isColor, component);
+        if (TfStringStartsWith(up->nodeTypeId.GetString(), "ND_punkray_vdbsample_"))
+            return VdbSampleTexture(*up, input, isColor, component);
         if (_IsPrimvarNode(*up)) {
             std::string pv;
             int width = 1;

@@ -1025,7 +1025,7 @@ std::string HdPunkRayRenderDelegate::GetVolumeGrid(const std::string &vdb,
 {
     struct stat st;
     if (stat(vdb.c_str(), &st) != 0) {
-        PUNKRAY_WARN("hdPunkRay: Volume Sample: file not found: %s", vdb.c_str());
+        PUNKRAY_WARN("hdPunkRay: VDB Sample: file not found: %s", vdb.c_str());
         return {};
     }
     const std::string key =
@@ -1045,8 +1045,43 @@ std::string HdPunkRayRenderDelegate::GetVolumeGrid(const std::string &vdb,
                     why = TfStringTrim(buf);
                 fclose(f);
             }
-            PUNKRAY_WARN("hdPunkRay: Volume Sample: grid \"%s\" of %s: %s", grid.c_str(),
+            PUNKRAY_WARN("hdPunkRay: VDB Sample: grid \"%s\" of %s: %s", grid.c_str(),
                          vdb.c_str(), why.empty() ? "conversion failed" : why.c_str());
+            out.clear();
+        }
+        it = _nanoVdbCache.emplace(key, std::make_pair(out, GfRange3d())).first;
+    }
+    return it->second.first;
+}
+
+std::string HdPunkRayRenderDelegate::GetPointGrid(const std::string &vdb, const std::string &grid,
+                                                  const std::string &attrib,
+                                                  const std::string &radattrib)
+{
+    struct stat st;
+    if (stat(vdb.c_str(), &st) != 0) {
+        PUNKRAY_WARN("hdPunkRay: VDB Sample: file not found: %s", vdb.c_str());
+        return {};
+    }
+    const std::string key = "points@" + vdb + "@" + std::to_string((long long)st.st_mtime) +
+                            "@" + grid + "@" + attrib + "@" + radattrib;
+    std::lock_guard<std::mutex> l(_texMutex);
+    auto it = _nanoVdbCache.find(key);
+    if (it == _nanoVdbCache.end()) {
+        std::string tool = _FindTool(std::filesystem::path(_PbrtExecutable()).parent_path(),
+                                     "punkray_vdb2nvdb", "hdpbrt_vdb2nvdb");
+        std::string out = NewTempPath("points", ".nvdb");
+        const std::string log = NewTempPath("vdb2nvdb", ".log");
+        if (!_RunTool({tool, "--points", vdb, out, grid, attrib, radattrib}, log)) {
+            std::string why;
+            if (FILE *f = fopen(log.c_str(), "r")) {
+                char buf[512];
+                if (fgets(buf, sizeof(buf), f))
+                    why = TfStringTrim(buf);
+                fclose(f);
+            }
+            PUNKRAY_WARN("hdPunkRay: VDB Sample: points of %s: %s", vdb.c_str(),
+                         why.empty() ? "conversion failed" : why.c_str());
             out.clear();
         }
         it = _nanoVdbCache.emplace(key, std::make_pair(out, GfRange3d())).first;

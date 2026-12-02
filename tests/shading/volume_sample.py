@@ -1,5 +1,5 @@
-"""Punk Ray Volume Sample (GPUPLAN L12.1, pbrt patch 80) against Houdini's own
-VDB lookups.
+"""Punk Ray VDB Sample in volume mode (GPUPLAN L12.1; the node's default mode)
+against Houdini's own VDB lookups. Points mode: point_sample.py.
 
 Grids made here with SOPs (a box through VDB from Polygons, then a Volume
 Wrangle): float "density" = 0.5 + 0.4 sin(3x) cos(2y) and vector "Cd" =
@@ -32,7 +32,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument('--mode', default='cpu', choices=['cpu', 'cpu-wf', 'gpu'])
 ap.add_argument('--out', default=None)
 args = ap.parse_args()
-out = args.out or tempfile.mkdtemp(prefix='punkray-volumesample-')
+out = args.out or tempfile.mkdtemp(prefix='punkray-vdbsample-volume-')
 os.makedirs(out, exist_ok=True)
 RES = 128
 TOL = 0.02  # of the value range
@@ -224,8 +224,8 @@ ccenter = ((cb.minvec()[0] + cb.maxvec()[0]) / 2, (cb.minvec()[1] + cb.maxvec()[
 chalf = max(cb.sizevec()[0], cb.sizevec()[1]) / 2 * 0.8
 cz = (cb.minvec()[2] + cb.maxvec()[2]) / 2
 
-F, C, V = 'ND_punkray_volumesample_float', 'ND_punkray_volumesample_color3', \
-    'ND_punkray_volumesample_vector3'
+F, C, V = 'ND_punkray_vdbsample_float', 'ND_punkray_vdbsample_color3', \
+    'ND_punkray_vdbsample_vector3'
 CASES = [
     # name, nodedef, inputs, scene options, reference options, grid
     ('float', F, {'file': gfile}, {}, {}, density),
