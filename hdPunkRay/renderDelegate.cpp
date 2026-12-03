@@ -15,6 +15,7 @@
 
 #include "punkray_version.h"
 #include <algorithm>
+#include <map>
 #include <set>
 #include <cmath>
 #include <cstdio>
@@ -50,6 +51,80 @@ PXR_NAMESPACE_OPEN_SCOPE
 TF_DEFINE_PUBLIC_TOKENS(HdPunkRaySettingsTokens, HDPUNKRAY_SETTINGS_TOKENS);
 
 // --- formatting helpers ------------------------------------------------------
+
+// GPUPLAN L16: the scene's identity for checkpoints. FNV-1a over the scene
+// text without comments and without the output path; each file the delegate
+// wrote (meshes, images, ...: names change between sessions) counts by its
+// contents. Files elsewhere count by path.
+static uint64_t HdPunkRay_Fnv(const char *p, size_t n, uint64_t h = 1469598103934665603ull)
+{
+    for (size_t i = 0; i < n; ++i) {
+        h ^= (unsigned char)p[i];
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+static std::string HdPunkRay_SceneHash(const std::string &text, const std::string &output,
+                                       const std::string &tempDir)
+{
+    std::map<std::string, std::string> fileHash;
+    auto hashFile = [&](const std::string &path) -> std::string {
+        auto it = fileHash.find(path);
+        if (it != fileHash.end())
+            return it->second;
+        uint64_t h = 1469598103934665603ull;
+        std::ifstream f(path, std::ios::binary);
+        std::vector<char> buf(1 << 20);
+        while (f) {
+            f.read(buf.data(), buf.size());
+            h = HdPunkRay_Fnv(buf.data(), size_t(f.gcount()), h);
+        }
+        return fileHash[path] = TfStringPrintf("%016llx", (unsigned long long)h);
+    };
+    const std::string prefix = tempDir + "/";
+    uint64_t h = 1469598103934665603ull;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos)
+            end = text.size();
+        std::string line = text.substr(pos, end - pos);
+        pos = end + 1;
+        if (!line.empty() && line[0] == '#')
+            continue;
+        if (!output.empty())
+            for (size_t at; (at = line.find(output)) != std::string::npos;)
+                line.erase(at, output.size());
+        for (size_t at = 0; (at = line.find(prefix, at)) != std::string::npos;) {
+            size_t q = line.find('"', at);
+            if (q == std::string::npos)
+                q = line.size();
+            const std::string id = hashFile(line.substr(at, q - at));
+            line.replace(at, q - at, id);
+            at += id.size();
+        }
+        h = HdPunkRay_Fnv(line.data(), line.size(), h);
+        h = HdPunkRay_Fnv("\n", 1, h);
+    }
+    return TfStringPrintf("%016llx", (unsigned long long)h);
+}
+
+// $F and $F2..$F9 (zero padded) in a checkpoint path.
+static std::string HdPunkRay_ExpandFrame(std::string path, double frame)
+{
+    const long f = std::lround(frame);
+    for (size_t at; (at = path.find("$F")) != std::string::npos;) {
+        size_t len = 2;
+        int pad = 0;
+        if (at + 2 < path.size() && path[at + 2] >= '1' && path[at + 2] <= '9') {
+            pad = path[at + 2] - '0';
+            len = 3;
+        }
+        path.replace(at, len, TfStringPrintf("%0*ld", pad, f));
+    }
+    return path;
+}
 
 std::string HdPunkRay_Quote(const std::string &s)
 {
@@ -162,6 +237,12 @@ void HdPunkRayRenderDelegate::_Init()
             _settingsMap[key] = def;
     };
     add("Pixel Samples", HdPunkRaySettingsTokens->pixelSamples, VtValue(256));
+    // GPUPLAN L16: render limits and checkpoints (batch renders).
+    add("Time Limit (s, 0 = none)", HdPunkRaySettingsTokens->timeLimit, VtValue(0.f));
+    add("CPU Hours Limit (0 = none)", HdPunkRaySettingsTokens->cpuHoursLimit, VtValue(0.f));
+    add("Checkpoint ($F: frame)", HdPunkRaySettingsTokens->checkpoint, VtValue(std::string()));
+    add("Resume From Checkpoint", HdPunkRaySettingsTokens->resume, VtValue(true));
+    add("Checkpoint Interval (s)", HdPunkRaySettingsTokens->checkpointInterval, VtValue(300.f));
     add("Max Depth", HdPunkRaySettingsTokens->maxDepth, VtValue(5));
     add("Integrator (volpath, path, bdpt, simplepath, ambientocclusion, ...)",
         HdPunkRaySettingsTokens->integrator, VtValue(std::string("volpath")));
@@ -360,15 +441,44 @@ VtDictionary HdPunkRayRenderDelegate::GetRenderStats() const
     const double ttfp = _session.TimeToFirstPixel();
     if (ttfp >= 0)
         d["time_to_first_pixel"] = ttfp;
-    const int spp = GetSpp();
+    int spp = GetSpp();
+    // GPUPLAN L16: a limited or resumed render reports what it reached.
+    std::string limitsNote;
+    if (finished && !_session.Failed()) {
+        std::ifstream log(_session.LogFile());
+        std::string line, resumed;
+        while (std::getline(log, line)) {
+            if (TfStringStartsWith(line, "Punk Ray: limits: ")) {
+                limitsNote = line.substr(18);
+                spp = std::max(0, atoi(limitsNote.c_str()));
+            } else if (TfStringStartsWith(line, "Punk Ray: resumed ") ||
+                       line.find("Punk Ray: checkpoint ") != std::string::npos ||
+                       TfStringStartsWith(line, "Punk Ray: no checkpoint"))
+                resumed = line.substr(line.find("Punk Ray: ") + 10);
+        }
+        if (!limitsNote.empty()) {
+            if (!resumed.empty())
+                limitsNote += "; " + resumed;
+            d["punkray_limits"] = limitsNote;
+        }
+    }
     d["samples_per_pixel"] = spp;
     std::string progressNote;
     if (stage == "Rendering" && fraction > 0 && !finished) {
-        const double eta = elapsed / fraction - elapsed;
+        double eta = elapsed / fraction - elapsed;
+        // GPUPLAN L16: a time limit ends it sooner (roughly: a resumed render
+        // has used part of it already).
+        static const TfToken renderModeTok("renderMode");
+        const float limit = GetSetting<std::string>(renderModeTok, "") == "batch"
+                                ? GetSetting<float>(HdPunkRaySettingsTokens->timeLimit, 0.f) : 0.f;
+        if (limit > 0)
+            eta = std::max(0.0, std::min(eta, double(limit) - elapsed));
         progressNote = TfStringPrintf("%d/%d spp, %.0f s left",
                                       int(std::floor(fraction * spp)), spp, eta);
     } else if (finished && !_session.Failed())
         progressNote = TfStringPrintf("%d spp in %.1f s", spp, elapsed);
+    if (!limitsNote.empty())
+        progressNote = limitsNote;
     d["renderProgressAnnotation"] = progressNote;
     std::string device = _renderDevice;
     if (device == "gpu") {
@@ -1220,7 +1330,11 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         std::ostringstream ls;
         ls.imbue(std::locale::classic());
         size_t numLights = 0;
-        for (HdPunkRayLight *light : _lights) {
+        std::vector<HdPunkRayLight *> lights(_lights.begin(), _lights.end());
+        std::sort(lights.begin(), lights.end(), [](HdPunkRayLight *a, HdPunkRayLight *b) {
+            return a->GetId() < b->GetId();
+        });
+        for (HdPunkRayLight *light : lights) {
             std::ostringstream one;
             one.imbue(std::locale::classic());
             light->Write(one);
@@ -1302,10 +1416,35 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             os << oc;
         }
     }
-    os << "\n";
+    // GPUPLAN L16: the limits and checkpoint parameters go here once the
+    // scene's hash is known (batch renders only; the viewport never stops early).
+    static const std::string limitsMark = " @punkray-limits@";
+    static const TfToken renderModeTok("renderMode"), frameTok("houdini:frame");
+    const bool batch = GetSetting<std::string>(renderModeTok, "") == "batch";
+    std::string checkpoint =
+        batch ? GetSetting<std::string>(HdPunkRaySettingsTokens->checkpoint, "") : "";
+    if (!checkpoint.empty())
+        checkpoint = HdPunkRay_ExpandFrame(checkpoint, GetSetting<float>(frameTok, 1.f));
+    const float timeLimit =
+        batch ? std::max(0.f, GetSetting<float>(HdPunkRaySettingsTokens->timeLimit, 0.f)) : 0.f;
+    const float cpuHours =
+        batch ? std::max(0.f, GetSetting<float>(HdPunkRaySettingsTokens->cpuHoursLimit, 0.f))
+              : 0.f;
+    os << limitsMark << "\n";
+    // With a checkpoint the sampler's sequence is fixed (65536 samples, or the
+    // next power of two above Pixel Samples) and Pixel Samples is where the
+    // render stops: samples 0..n-1 are the same whatever the target, so a
+    // render continued to more samples equals one rendered there at once.
+    int samplerSpp = GetSpp();
+    if (!checkpoint.empty()) {
+        int seq = 65536;
+        while (seq < samplerSpp)
+            seq *= 2;
+        samplerSpp = seq;
+    }
     os << "Sampler " << HdPunkRay_Quote(GetSetting<std::string>(HdPunkRaySettingsTokens->sampler,
                                                              "zsobol"))
-       << " \"integer pixelsamples\" " << GetSpp() << "\n";
+       << " \"integer pixelsamples\" " << samplerSpp << "\n";
     // GPUPLAN L10.2: a bake's texel is its own uv area (Karma: a 1-texel box).
     if (!bakeCamera.empty())
         os << "PixelFilter \"box\" \"float xradius\" 0.5 \"float yradius\" 0.5\n";
@@ -1422,11 +1561,46 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     {
         os << lightText;
         std::lock_guard<std::mutex> l(_registryMutex);
-        for (HdPunkRayGeom *geom : _geoms)
+        std::vector<HdPunkRayGeom *> geoms(_geoms.begin(), _geoms.end());
+        std::sort(geoms.begin(), geoms.end(), [](HdPunkRayGeom *a, HdPunkRayGeom *b) {
+            return a->PrimPath() < b->PrimPath();
+        });
+        for (HdPunkRayGeom *geom : geoms)
             geom->Write(os, *index, renderTags, ctx);
     }
 
-    const std::string text = os.str();
+    std::string text = os.str();
+    {
+        // GPUPLAN L16: limits and checkpoint on the Film line.
+        std::string params;
+        if (!checkpoint.empty() || timeLimit > 0 || cpuHours > 0) {
+            char b[256];
+            snprintf(b, sizeof(b), " \"integer punkrayspptarget\" %d", GetSpp());
+            params += b;
+            if (timeLimit > 0) {
+                snprintf(b, sizeof(b), " \"float punkraytimelimit\" %.9g", timeLimit);
+                params += b;
+            }
+            if (cpuHours > 0) {
+                snprintf(b, sizeof(b), " \"float punkraycputimelimit\" %.9g", 3600.0 * cpuHours);
+                params += b;
+            }
+            if (!checkpoint.empty()) {
+                std::error_code ec;
+                std::filesystem::create_directories(
+                    std::filesystem::path(checkpoint).parent_path(), ec);
+                snprintf(b, sizeof(b),
+                         " \"bool punkrayresume\" %s \"float punkraycheckpointinterval\" %.9g",
+                         GetSetting<bool>(HdPunkRaySettingsTokens->resume, true) ? "true" : "false",
+                         std::max(0.f, GetSetting<float>(
+                                           HdPunkRaySettingsTokens->checkpointInterval, 300.f)));
+                params += " \"string punkraycheckpoint\" " + HdPunkRay_Quote(checkpoint) + b +
+                          " \"string punkrayscenehash\" " +
+                          HdPunkRay_Quote(HdPunkRay_SceneHash(text, pfm, _tempDir));
+            }
+        }
+        text.replace(text.find(limitsMark), limitsMark.size(), params);
+    }
     {
         std::ofstream f(sceneFile);
         f << text;

@@ -49,6 +49,11 @@ PXR_NAMESPACE_OPEN_SCOPE
 
 #define HDPUNKRAY_SETTINGS_TOKENS                  \
     ((pixelSamples, "pbrt:pixelSamples"))       \
+    ((timeLimit, "pbrt:timeLimit"))             \
+    ((cpuHoursLimit, "pbrt:cpuHoursLimit"))     \
+    ((checkpoint, "pbrt:checkpoint"))           \
+    ((resume, "pbrt:resume"))                   \
+    ((checkpointInterval, "pbrt:checkpointInterval")) \
     ((maxDepth, "pbrt:maxDepth"))               \
     ((integrator, "pbrt:integrator"))           \
     ((integratorMode, "pbrt:integratorMode"))   \
@@ -432,6 +437,10 @@ public:
     virtual std::string BakePly(bool *hasUV) const { return {}; }
     GfMatrix4d WorldXformAt(float t) const;
     bool IsInstanced() const { return _instanced; }
+    // The prim path: the scene is written in path order, the same every
+    // session (checkpoints hash the scene text; the BVH and light sampler
+    // follow the order).
+    SdfPath const &PrimPath() const { return _Prim().GetId(); }
 
 protected:
     virtual HdRprim const &_Prim() const = 0;

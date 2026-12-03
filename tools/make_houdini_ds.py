@@ -24,6 +24,23 @@ outdir = os.path.join(here, '..', 'houdini', 'soho', 'parameters')
 SETTINGS = [
     ('pbrt:pixelSamples', 'Pixel Samples', 'int', 256, (1, 4096), 'Sampling',
      'Samples per pixel; the render stops there (the viewport refines progressively).'),
+    ('pbrt:timeLimit', 'Time Limit (s)', 'float', 0.0, (0, 86400), 'Sampling',
+     'Batch renders (husk) stop when the next pass would go past this many seconds, counted over '
+     'every session of the frame when it resumes from a checkpoint; the image has the samples '
+     'reached. 0 = no limit.'),
+    ('pbrt:cpuHoursLimit', 'CPU Hours Limit', 'float', 0.0, (0, 1000), 'Sampling',
+     "As Time Limit, for pbrt's process CPU time (all threads, every session). GPU renders use "
+     'little CPU time: give them a time or sample limit. 0 = no limit.'),
+    ('pbrt:checkpoint', 'Checkpoint', 'file', '', None, 'Sampling',
+     'Batch renders (husk) save their state here ($F, $F4: the frame) when they stop, and every '
+     'Checkpoint Interval while rendering. A later render of the same frame with higher limits '
+     'continues from it instead of starting over (Resume). A checkpoint from a changed scene or '
+     'image size is not used: the render starts over and warns. Empty: none.'),
+    ('pbrt:resume', 'Resume', 'bool', True, None, 'Sampling',
+     'Continue from the checkpoint when it exists and matches the scene.'),
+    ('pbrt:checkpointInterval', 'Checkpoint Interval (s)', 'float', 300.0, (0, 3600), 'Sampling',
+     'Seconds between checkpoints while rendering, so a killed job loses at most this much '
+     '(0 = only at the end).'),
     ('pbrt:sampler', 'Sampler', 'menu', 'zsobol',
      ['zsobol', 'sobol', 'paddedsobol', 'halton', 'pmj02bn', 'stratified', 'independent'],
      'Sampling', "pbrt's sampler."),

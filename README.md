@@ -93,6 +93,22 @@ hit; default off; the viewport shows the noisy image while it refines; refractio
 glass gets blurred, since the guides come from the glass surface),
 `pbrt:splatIntensity` (multiplies Gaussian splat radiance, default 1).
 
+Render limits and checkpoints (batch renders: husk, not the viewport): `pbrt:timeLimit`
+(seconds) and `pbrt:cpuHoursLimit` (pbrt's process CPU time, all threads) stop the render
+before the next pass would go past them; `pbrt:pixelSamples` stays the sample limit. The image
+and AOVs are written at the samples reached. With `pbrt:checkpoint` (a path; `$F`, `$F4`: the
+frame) the render also saves its state there when it stops and every `pbrt:checkpointInterval`
+(300 s). A later render of the same frame with higher limits continues from it
+(`pbrt:resume`, default on) instead of starting over, so a 30-minute preview can be carried on to
+finals. The limits count over every session of the frame. Continuing gives exactly the image a
+single render to the same samples gives. A checkpoint from a changed scene, image size or AOV
+set is not used: the render starts over and says so (log, husk's problem list, the EXR's
+`punkray:limits`). The scene is compared by its exported pbrt text and the contents of the
+files the delegate writes; textures elsewhere count by path, so a texture changed in place
+isn't noticed. A checkpoint holds the film's sums: about 60-150 bytes per pixel (1080p:
+120-300 MB, more with AOVs). Every integrator and the GPU take limits except
+`sppm` and `mlt`, which ignore them.
+
 Environment: `PUNKRAY_EXECUTABLE`, `PUNKRAY_TMPDIR`, `PUNKRAY_KEEP_TMP=1`,
 `PUNKRAY_DEVICE=cpu|gpu` (overrides `pbrt:device`), `PUNKRAY_OIDN_DEVICE=cpu|hip|default`
 (where the denoiser runs; default: OIDN's choice, a supported GPU first), `PUNKRAY_HIPRT_CACHE` (HIPRT's compiled

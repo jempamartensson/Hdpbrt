@@ -21,6 +21,69 @@
     }
 
     parm {
+        name    "xn__pbrttimeLimit_6wa"
+        label   "Time Limit (s)"
+        type    float
+        size    1
+        default { 0.0 }
+        range   { 0 86400 }
+        help    "Batch renders (husk) stop when the next pass would go past this many seconds, counted over every session of the frame when it resumes from a checkpoint; the image has the samples reached. 0 = no limit."
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+
+    parm {
+        name    "xn__pbrtcpuHoursLimit_p3a"
+        label   "CPU Hours Limit"
+        type    float
+        size    1
+        default { 0.0 }
+        range   { 0 1000 }
+        help    "As Time Limit, for pbrt's process CPU time (all threads, every session). GPU renders use little CPU time: give them a time or sample limit. 0 = no limit."
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+
+    parm {
+        name    "xn__pbrtcheckpoint_tya"
+        label   "Checkpoint"
+        type    file
+        size    1
+        default { "" }
+        help    "Batch renders (husk) save their state here ($F, $F4: the frame) when they stop, and every Checkpoint Interval while rendering. A later render of the same frame with higher limits continues from it instead of starting over (Resume). A checkpoint from a changed scene or image size is not used: the render starts over and warns. Empty: none."
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "string" }
+    }
+
+    parm {
+        name    "xn__pbrtresume_bsa"
+        label   "Resume"
+        type    toggle
+        size    1
+        default { 1 }
+        help    "Continue from the checkpoint when it exists and matches the scene."
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "bool" }
+    }
+
+    parm {
+        name    "xn__pbrtcheckpointInterval_ucb"
+        label   "Checkpoint Interval (s)"
+        type    float
+        size    1
+        default { 300.0 }
+        range   { 0 3600 }
+        help    "Seconds between checkpoints while rendering, so a killed job loses at most this much (0 = only at the end)."
+        parmtag { "spare_category" "Sampling" }
+        parmtag { "uiscope" "viewport" }
+        parmtag { "usdvaluetype" "float" }
+    }
+
+    parm {
         name    "xn__pbrtsampler_xta"
         label   "Sampler"
         type    string

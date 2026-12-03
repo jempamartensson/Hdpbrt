@@ -20,7 +20,7 @@ pieces (render buffer, instancer, implicit-surface scene index plugin) from USD'
 - **Render settings** (Houdini: Render Settings LOP custom attributes or viewport delegate
   options; Blender: the add-on panel): `pbrt:pixelSamples` (256), `pbrt:maxDepth` (5),
   `pbrt:integrator` (volpath), `pbrt:sampler` (zsobol), `pbrt:threads` (0 = all but two),
-  `pbrt:regularize`, `pbrt:denoise` (false; OpenImageDenoise), `pbrt:splatIntensity` (1), `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
+  `pbrt:regularize`, `pbrt:denoise` (false; OpenImageDenoise), `pbrt:splatIntensity` (1), `pbrt:timeLimit` (0), `pbrt:cpuHoursLimit` (0), `pbrt:checkpoint` (none), `pbrt:resume` (true), `pbrt:checkpointInterval` (300), `pbrt:depthOfField` (true), `pbrt:motionBlur` (true), `pbrt:xformSamples` (2), `pbrt:geoSamples` (2),
   `pbrt:exportPath` (also write the .pbrt scene there).
 - **Husk:** not testable here: the Apprentice licence refuses third-party delegates in husk.
 
@@ -306,6 +306,23 @@ OIDN 2.5.1's HIP device supports gfx1151: 640x400 in 0.018 s (CPU device 0.040 s
 `PUNKRAY_DUMP_AOVS`, pbrt also writes `<image>.albedo.pfm`, `.normal.pfm` and (denoising)
 `.noisy.pfm`. test_scene at 4 spp: relative MSE against 1024 spp 0.204 -> 0.0052 (39x), mean
 within 0.1%; refraction through glass is blurred (first-hit guides).
+
+## Render limits and checkpoints (GPUPLAN L16)
+
+pbrt's samplers are deterministic per (pixel, sample index), and the film is plain sums. So a
+render that stops at sample n and later continues from n takes the same samples as one that never
+stopped. The delegate writes `Film "rgb"` parameters for batch renders: `"integer
+punkrayspptarget"`, `"float punkraytimelimit"`, `"float punkraycputimelimit"` (seconds),
+`"string punkraycheckpoint"`, `"bool punkrayresume"`, `"float punkraycheckpointinterval"` and
+`"string punkrayscenehash"`. `PunkRayLimiter` (`src/pbrt/punkraylimits.cpp`) loads the checkpoint
+(`RGBFilm::PunkRayLoadCheckpoint`: header with the film layout and scene hash, then the raw
+pixel, guide and AOV arrays) and clips each wave (CPU) or pass (wavefront, GPU) to the time left.
+It uses the last wave's time per sample, so every pixel always has the same sample count, which
+BDPT's splat scale needs. With a checkpoint the sampler's sequence length is fixed at 65536 (or
+the next power of two above the target), because zsobol and the others lay out their sequences
+by sample count. Writes go to a temp file and a rename. The summary line `Punk Ray: limits: ...`
+in pbrt's log becomes the render stats' `punkray_limits` and the EXR's `punkray:limits`.
+`tests/limits/run.sh` checks it.
 
 ## Gaussian splats (GPUPLAN L5)
 
