@@ -1,0 +1,324 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = """Dispersion demo for hdPbrt: white light through a slit and a dense-flint (SF11-like) prism.
+Optics (computed): n_d 1.785, Abbe 25.8; prism rotated -30.0 deg for ~minimum deviation
+(67.7 deg at 550 nm). On the screen (0.6 m from the prism) 400-700 nm spread over
+about 121 mm, blue towards the far edge.
+Variant set 'setup': projection = spectrum projected on the screen (needs pbrt:integrator bdpt,
+Render Settings /Render/projection = close-up, /Render/overview = prism + screen); through_prism = looking back through the prism at a lit slit
+(volpath / GPU fine, /Render/through_prism)."""
+)
+
+def Xform "World" (
+    prepend variantSets = "setup"
+    variants = {
+        string setup = "projection"
+    }
+)
+{
+    def Scope "mtl"
+    {
+        def Material "glass_sf11"
+        {
+            token outputs:mtlx:surface.connect = </World/mtl/glass_sf11/open_pbr.outputs:out>
+            def Shader "open_pbr"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 1
+                color3f inputs:base_color = (1, 1, 1)
+                float inputs:specular_weight = 1
+                float inputs:specular_roughness = 0
+                float inputs:specular_ior = 1.785
+                float inputs:transmission_weight = 1
+                color3f inputs:transmission_color = (1, 1, 1)
+                float inputs:transmission_dispersion_scale = 1
+                float inputs:transmission_dispersion_abbe_number = 25.8
+                token outputs:out
+            }
+        }
+        def Material "white_matte"
+        {
+            token outputs:mtlx:surface.connect = </World/mtl/white_matte/open_pbr.outputs:out>
+            def Shader "open_pbr"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 1
+                color3f inputs:base_color = (0.85, 0.85, 0.85)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+        def Material "black"
+        {
+            token outputs:mtlx:surface.connect = </World/mtl/black/open_pbr.outputs:out>
+            def Shader "open_pbr"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 1
+                color3f inputs:base_color = (0.03, 0.03, 0.03)
+                float inputs:specular_weight = 0
+                token outputs:out
+            }
+        }
+        def Material "floor"
+        {
+            token outputs:mtlx:surface.connect = </World/mtl/floor/open_pbr.outputs:out>
+            def Shader "open_pbr"
+            {
+                uniform token info:id = "ND_open_pbr_surface_surfaceshader"
+                float inputs:base_weight = 1
+                color3f inputs:base_color = (0.12, 0.12, 0.12)
+                float inputs:specular_weight = 0.3
+                float inputs:specular_roughness = 0.6
+                token outputs:out
+            }
+        }
+    }
+
+    def Xform "geo"
+    {
+        def Mesh "prism" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            int[] faceVertexCounts = [3, 3, 4, 4, 4]
+            int[] faceVertexIndices = [0, 1, 2, 5, 4, 3, 3, 4, 1, 0, 4, 5, 2, 1, 5, 3, 0, 2]
+            point3f[] points = [(0.0173205, 0.95, 0.03), (-0.034641, 0.95, -3.43615e-18), (0.0173205, 0.95, -0.03), (0.0173205, 1.05, 0.03), (-0.034641, 1.05, -3.43615e-18), (0.0173205, 1.05, -0.03)]
+            uniform token subdivisionScheme = "none"
+            rel material:binding = </World/mtl/glass_sf11>
+        }
+        def Cylinder "stand" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            uniform token axis = "Y"
+            double height = 0.9480
+            double radius = 0.008
+            double3 xformOp:translate = (0, 0.4740, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+            rel material:binding = </World/mtl/black>
+        }
+        def Xform "slit_card"
+        {
+            def Mesh "top" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3]
+                point3f[] points = [(-0.151, 1.02, -0.045), (-0.151, 1.02, 0.075), (-0.151, 1.06, -0.045), (-0.151, 1.06, 0.075), (-0.149, 1.02, -0.045), (-0.149, 1.02, 0.075), (-0.149, 1.06, -0.045), (-0.149, 1.06, 0.075)]
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/mtl/black>
+            }
+            def Mesh "bottom" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3]
+                point3f[] points = [(-0.151, 0.94, -0.045), (-0.151, 0.94, 0.075), (-0.151, 0.98, -0.045), (-0.151, 0.98, 0.075), (-0.149, 0.94, -0.045), (-0.149, 0.94, 0.075), (-0.149, 0.98, -0.045), (-0.149, 0.98, 0.075)]
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/mtl/black>
+            }
+            def Mesh "left" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3]
+                point3f[] points = [(-0.151, 0.98, -0.045), (-0.151, 0.98, 0.01425), (-0.151, 1.02, -0.045), (-0.151, 1.02, 0.01425), (-0.149, 0.98, -0.045), (-0.149, 0.98, 0.01425), (-0.149, 1.02, -0.045), (-0.149, 1.02, 0.01425)]
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/mtl/black>
+            }
+            def Mesh "right" (
+                prepend apiSchemas = ["MaterialBindingAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 1, 3, 2, 4, 6, 7, 5, 0, 4, 5, 1, 2, 3, 7, 6, 0, 2, 6, 4, 1, 5, 7, 3]
+                point3f[] points = [(-0.151, 0.98, 0.01575), (-0.151, 0.98, 0.075), (-0.151, 1.02, 0.01575), (-0.151, 1.02, 0.075), (-0.149, 0.98, 0.01575), (-0.149, 0.98, 0.075), (-0.149, 1.02, 0.01575), (-0.149, 1.02, 0.075)]
+                uniform token subdivisionScheme = "none"
+                rel material:binding = </World/mtl/black>
+            }
+        }
+        def Cube "screen" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            double size = 1
+            matrix4d xformOp:transform = ( (0.925436, 0, 0.378905, 0), (0, 1, 0, 0), (-0.378905, -0, 0.925436, 0), (0.244664, 1, -0.555933, 1) )
+            float3 xformOp:scale = (0.5, 0.3, 0.01)
+            uniform token[] xformOpOrder = ["xformOp:transform", "xformOp:scale"]
+            rel material:binding = </World/mtl/white_matte>
+        }
+        def Mesh "floor" (
+            prepend apiSchemas = ["MaterialBindingAPI"]
+        )
+        {
+            int[] faceVertexCounts = [4]
+            int[] faceVertexIndices = [0, 1, 2, 3]
+            point3f[] points = [(-3, 0, -3), (-3, 0, 3), (3, 0, 3), (3, 0, -3)]
+            uniform token subdivisionScheme = "none"
+            rel material:binding = </World/mtl/floor>
+        }
+    }
+
+    def Xform "lights"
+    {
+        def SphereLight "spot" (
+            prepend apiSchemas = ["ShapingAPI"]
+            doc = "Point light aimed along +X at the slit (UsdLux lights shine along their -Z)."
+        )
+        {
+            bool treatAsPoint = 1
+            float inputs:radius = 0
+            float inputs:intensity = 100
+            float inputs:exposure = -4.5
+            bool inputs:normalize = 0
+            color3f inputs:color = (1, 1, 1)
+            float inputs:shaping:cone:angle = 4
+            float inputs:shaping:cone:softness = 0.2
+            double3 xformOp:translate = (-0.55, 1.0, 0.01500)
+            float3 xformOp:rotateXYZ = (0, -90, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+        def RectLight "slit_strip" (
+            doc = "Lit slit (4 x 60 mm) seen through the prism in the through_prism setup."
+        )
+        {
+            float inputs:width = 0.004
+            float inputs:height = 0.06
+            float inputs:intensity = 5
+            bool inputs:normalize = 0
+            color3f inputs:color = (1, 1, 1)
+            double3 xformOp:translate = (-0.147, 1.0, 0.01500)
+            float3 xformOp:rotateXYZ = (0, -90, 0)
+            uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:rotateXYZ"]
+        }
+        def DomeLight "dome" (
+            doc = "Very dim fill, so the prism, card and room read in the projection shot."
+        )
+        {
+            float inputs:intensity = 0.02
+            color3f inputs:color = (1, 1, 1)
+        }
+    }
+
+    def Camera "cam" (
+        doc = "Active camera for scripts that render /World/cam (tests/render_settings.py): the screen close-up, or the through-prism view in that variant."
+    )
+    {
+        float horizontalAperture = 36
+        float verticalAperture = 20.25
+        float2 clippingRange = (0.01, 100)
+        uniform token[] xformOpOrder = ["xformOp:transform"]
+    }
+    def Scope "cams"
+    {
+        def Camera "screen_cam"
+        {
+            float focalLength = 50
+            float horizontalAperture = 36
+            float verticalAperture = 20.25
+            float2 clippingRange = (0.01, 100)
+            matrix4d xformOp:transform = ( (0.993085, -0, 0.117395, 0), (0.0149586, 0.991849, -0.126541, 0), (-0.116438, 0.127422, 0.98499, 0), (0.164806, 1.06, -0.0969693, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+        def Camera "overview_cam"
+        {
+            float focalLength = 35
+            float horizontalAperture = 36
+            float verticalAperture = 20.25
+            float2 clippingRange = (0.01, 100)
+            matrix4d xformOp:transform = ( (0.388625, 0, -0.921396, 0), (-0.365087, 0.91815, -0.153986, 0), (0.84598, 0.396232, 0.356816, 0), (0.998789, 1.38, 0.10942, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+        def Camera "peek_cam"
+        {
+            float focalLength = 150
+            float horizontalAperture = 36
+            float verticalAperture = 20.25
+            float2 clippingRange = (0.01, 100)
+            matrix4d xformOp:transform = ( (-0.925436, 0, -0.378905, 0), (0, 1, 0, 0), (0.378905, 0, -0.925436, 0), (0.187828, 1, -0.417118, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+        def Camera "top_cam"
+        {
+            float focalLength = 24
+            float horizontalAperture = 36
+            float verticalAperture = 20.25
+            float2 clippingRange = (0.01, 100)
+            matrix4d xformOp:transform = ( (1, -0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0.15, 2.4, -0.35, 1) )
+            uniform token[] xformOpOrder = ["xformOp:transform"]
+        }
+    }
+
+    variantSet "setup" = {
+        "projection" {
+            over "cam"
+            {
+                float focalLength = 50
+                matrix4d xformOp:transform = ( (0.993085, -0, 0.117395, 0), (0.0149586, 0.991849, -0.126541, 0), (-0.116438, 0.127422, 0.98499, 0), (0.164806, 1.06, -0.0969693, 1) )
+            }
+            over "lights"
+            {
+                over "slit_strip" (
+                    active = false
+                )
+                {
+                }
+            }
+        }
+        "through_prism" {
+            over "cam"
+            {
+                float focalLength = 150
+                matrix4d xformOp:transform = ( (-0.925436, 0, -0.378905, 0), (0, 1, 0, 0), (0.378905, 0, -0.925436, 0), (0.187828, 1, -0.417118, 1) )
+            }
+            over "lights"
+            {
+                over "spot" (
+                    active = false
+                )
+                {
+                }
+                over "dome" (
+                    active = false
+                )
+                {
+                }
+            }
+        }
+    }
+}
+
+def Scope "Render"
+{
+    def RenderSettings "projection"
+    {
+        rel camera = </World/cams/screen_cam>
+        uniform int2 resolution = (1280, 720)
+        custom string pbrt:integrator = "bdpt"
+        custom int pbrt:pixelSamples = 2048
+        custom int pbrt:maxDepth = 8
+    }
+    def RenderSettings "overview"
+    {
+        rel camera = </World/cams/overview_cam>
+        uniform int2 resolution = (1280, 720)
+        custom string pbrt:integrator = "bdpt"
+        custom int pbrt:pixelSamples = 2048
+        custom int pbrt:maxDepth = 8
+    }
+    def RenderSettings "through_prism"
+    {
+        rel camera = </World/cams/peek_cam>
+        uniform int2 resolution = (1280, 720)
+        custom string pbrt:integrator = "volpath"
+        custom int pbrt:pixelSamples = 512
+        custom int pbrt:maxDepth = 8
+    }
+}

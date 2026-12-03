@@ -1,0 +1,16 @@
+#usda 1.0
+(
+    defaultPrim = "World"
+    metersPerUnit = 1
+    upAxis = "Y"
+    doc = "prism_dispersion.usda with the variant setup = through_prism selected (for scripts that can't pick variants)."
+    subLayers = [@./prism_dispersion.usda@]
+)
+
+over "World" (
+    variants = {
+        string setup = "through_prism"
+    }
+)
+{
+}

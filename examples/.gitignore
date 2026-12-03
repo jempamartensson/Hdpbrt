@@ -1,0 +1,5 @@
+# Written by each scene's make_*.py (render.sh runs it first)
+*.usda
+# Render intermediates
+*.exr
+.render*
