@@ -49,6 +49,11 @@ Instead:
 
 Temp files go to `$PUNKRAY_TMPDIR` or `/tmp/punkray-<pid>-XXXXXX`, removed when the delegate
 is destroyed; dirs of dead processes are cleaned at the next start.
+The scene goes to pbrt through the scene API (`punkray --serve --api`; SCENEAPI.md): the
+delegate still builds the .pbrt text, and `punkray::TextScene` (pbrt's `punkraybuilder.cpp`,
+built into the delegate from `-DPBRT_SOURCE`) turns it into API calls, sending only the view
+on a camera move. `PUNKRAY_SCENE_API=0`, `PUNKRAY_PERSISTENT=0` or a build without
+`-DPBRT_SOURCE` write `scene_N.pbrt` files instead. `pbrt:exportPath` writes the text either way.
 Debug: `PUNKRAY_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
 `PUNKRAY_DEBUG=1` prints each mesh's primvars. `PUNKRAY_PBRT_EXECUTABLE` overrides pbrt's path
 (default: `pbrt` next to hdPunkRay.so).

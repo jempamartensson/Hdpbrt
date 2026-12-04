@@ -538,6 +538,12 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
     }
 
     punkray::PbrtSession &session = _delegate->GetSession();
+    // Read before the snapshot: the session loads pbrt's final image (a new
+    // version) and only then marks the render finished, so "finished" seen here
+    // means the snapshot below has the final image. Read after it, a render
+    // ending in between was reported converged with its last progressive
+    // image (a final render then kept that: Blender's text path, 2026-12-04).
+    const bool finished = session.IsFinished();
     int iw = 0, ih = 0;
     const bool wantIds = primId || instanceId;
     bool wantCamDepth = false;
@@ -662,7 +668,7 @@ void HdPunkRayRenderPass::_Execute(HdRenderPassStateSharedPtr const &state,
         }
     }
 
-    _converged = !_pending && (!_started || session.IsFinished());
+    _converged = !_pending && (!_started || finished);
     if (color)
         color->SetConverged(_converged);
     for (const AovOut &o : aovOuts)

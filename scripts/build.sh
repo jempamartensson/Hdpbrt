@@ -69,7 +69,7 @@ if [ "${BLENDER:-0}" = 1 ]; then
         -DTBB_INCLUDE="$TBB_INCLUDE" \
         -DOSD_INCLUDE="${OSD_INCLUDE:-$osd_include}" \
         -DPYTHON_INCLUDE="${PYTHON_INCLUDE:-$HFS/python/include/python3.13}" \
-        -DCMAKE_INSTALL_PREFIX="$PREFIX/blender"
+        -DPBRT_SOURCE="$WORK/pbrt-v4" -DCMAKE_INSTALL_PREFIX="$PREFIX/blender"
   ninja -C "$WORK/build/punkray-blender" -j$J install
   flavors="houdini blender"
 fi

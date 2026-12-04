@@ -1601,11 +1601,14 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         }
         text.replace(text.find(limitsMark), limitsMark.size(), params);
     }
-    // SCENEAPI.md step 4b: PUNKRAY_SCENE_API=1 sends the scene through the scene
-    // API (`punkray --serve --api`, read on this side by punkray::SceneBuilder)
-    // instead of a file. (Being tested; the text path is the default.)
-    const bool sceneApi =
-        HdPunkRay_Getenv("SCENE_API", "0") == "1" && punkray::PbrtSession::HaveSceneApi();
+    // SCENEAPI.md step 4: the scene goes through the scene API (`punkray --serve
+    // --api`, the text read on this side by punkray::TextScene) instead of a file.
+    // PUNKRAY_SCENE_API=0 writes the file as before; so does a build without the
+    // client (no -DPBRT_SOURCE) and PUNKRAY_PERSISTENT=0 (a new pbrt per render
+    // reading its file).
+    const bool sceneApi = HdPunkRay_Getenv("SCENE_API", "1") != "0" &&
+                          HdPunkRay_Getenv("PERSISTENT", "1") != "0" &&
+                          punkray::PbrtSession::HaveSceneApi();
     if (!sceneApi) {
         std::ofstream f(sceneFile);
         f << text;

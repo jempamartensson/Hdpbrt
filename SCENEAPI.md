@@ -672,9 +672,9 @@ transforms, which made the GPU run "differ".
 pbrt: `src/pbrt/punkraybuilder.h/.cpp` (new, in `punkray_client`), `punkraytext.h` (new,
 private), `punkrayclient.h/.cpp`, `parser.cpp`, `cmd/punkray_textclient.cpp` (new), tests in
 `punkrayapi_test.cpp`. Delegate: `session.h/.cpp`, `renderDelegate.cpp`, `CMakeLists.txt`.
-Commits: pbrt fork `3693689` (patch 90); Punk Ray: the commit with this entry.
+Commits: pbrt fork `3693689` (patch 90); Punk Ray `9c7a7be`, pushed.
 
-**Deviation from the plan (for Jens to agree on).** Section 6 and the 4b plan have each
+**Deviation from the plan (agreed by Jens, 2026-12-04).** Section 6 and the 4b plan have each
 prim's `Write` get an `Emit`. 4b instead reads the delegate's finished scene text on the
 host side: `punkray::SceneBuilder` keeps pbrt's graphics state and turns the directives into
 the same `SceneInterface` calls the step 2 converter makes. That gives the API path with no
@@ -749,3 +749,46 @@ time later, with SceneBuilder as the reference.
 **Left for 4c:** the generated scenes of section 8's 80 through the delegate, the Houdini
 viewport tests (`tests/viewport`) in API mode, then making the API path the default.
 Removing the text writer is Jens's call.
+
+### Step 4c (2026-12-04): the API path is the default, pbrt patch 91
+
+Delegate: `renderDelegate.cpp`, `renderPass.cpp`; `scripts/build.sh` (the Blender flavor gets
+`-DPBRT_SOURCE` too), `tests/gpu/collect_scenes.sh`, README, BUILD_NOTES. pbrt:
+`punkrayremote.cpp`, test in `punkrayapi_test.cpp`. Commits: pbrt fork `de6012d` (patch 91);
+Punk Ray: the commit with this entry.
+
+**Done:**
+- **The switch.** The delegate sends every render through the scene API. Three things fall
+  back to writing `scene_N.pbrt`: `PUNKRAY_SCENE_API=0`, `PUNKRAY_PERSISTENT=0` (a new pbrt per
+  render reads its file), and a build without `-DPBRT_SOURCE`. `pbrt:exportPath` still writes
+  the text. `tests/gpu/collect_scenes.sh` needs the files, so it sets `PUNKRAY_SCENE_API=0`.
+  The text writer stays: removing it is Jens's call, and the delegate still builds the text
+  for the API path to read.
+- **Blender** builds the client too (`-DPBRT_SOURCE` in `scripts/build.sh`).
+- **Final-image race fixed (text and API paths).** `HdPunkRayRenderPass::_Execute` took its
+  image snapshot and only then asked whether pbrt had finished. A render that ended in between
+  was reported converged with its last progressive image. Blender's final render kept that
+  image: in text mode its PNG differed from run to run (537 pixels between two runs, a band of
+  unfinished rows), while pbrt's PFM didn't. The pass now reads "finished" before the snapshot.
+  The session loads the final PFM (a new image version) before setting it, so "finished" means
+  the snapshot has the final image. Now 4 text runs and 2 API runs give the same PNG to the
+  pixel.
+- **Unused warm spares** no longer log "the stream ends inside a record" when the host exits:
+  a socket closed before its first byte ends `punkray --serve --api` cleanly (patch 91).
+
+**Tests:**
+- The delegate's 74 USD renders of section 4's 80 (the 5 `pbrt_*` scenes and
+  `curves_points_nodome` are pbrt-only), text vs API, final images:
+  - CPU: 74/74 bit-identical.
+  - GPU: 73/74. `mat_open_pbr--displacement` differed in 1 pixel of 65536 once, during
+    concurrent builds; reruns gave 0 differences (text vs text, and API twice).
+- Houdini live viewport (headless gnome-shell + Xwayland, `tests/viewport`), CPU and GPU:
+  - `vp_test` with 6 camera moves during renders: flipbooks pixel-identical text vs API, one
+    pbrt process (plus the GPU spare), no scene files.
+  - `vp_pick`: 7/7 in text, API CPU and API GPU.
+- Blender (`tests/blender_test.py`): pbrt's PFM bit-identical text vs API; PNGs identical
+  after the race fix.
+- `pbrt_test`: 460/460 on CPU, 461/461 on GPU; `PunkRayAPI*` 14/14.
+
+**Next (step 5 and later):** per-prim `Emit` with handles and Hydra's dirty bits (edits without
+a new process), PLYs as buffers. Whether the text writer goes is Jens's call.

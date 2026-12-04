@@ -1,7 +1,7 @@
 #!/bin/bash
 # Collect pbrt scenes for the backend comparison (compare_backends.py):
-# hdPunkRay writes each USD test scene as a .pbrt (kept
-# with PUNKRAY_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
+# hdPunkRay writes each USD test scene as a .pbrt (PUNKRAY_SCENE_API=0: the file
+# path; kept with PUNKRAY_KEEP_TMP, PLYs and textures beside it), plus the pbrt-only
 # scenes of tests/instanced_lights.
 #
 #   OUT=<work dir> [SUITE=<typhoon-test-suite>] [PYRO_SCENE=<pyro_scene.usda>] \
@@ -28,10 +28,10 @@ collect() {
   local dir="$OUT/scenes/$name"
   rm -rf "$dir"; mkdir -p "$dir"
   if [ "$mode" = rs ]; then
-    PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" $frame:$frame \
+    PUNKRAY_SCENE_API=0 PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/typhoon/render_hdpbrt.py" "$usd" $frame:$frame \
       "$dir/img" pbrt:maxDepth=16 pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   else
-    PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" $frame \
+    PUNKRAY_SCENE_API=0 PUNKRAY_KEEP_TMP=1 PUNKRAY_TMPDIR="$dir" $HYTHON "$tests/render_settings.py" "$dir/img.png" "$usd" $frame \
       pbrt:pixelSamples=1 > "$dir/collect.log" 2>&1
   fi
   local scene

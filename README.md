@@ -116,7 +116,9 @@ kernels, default `~/.cache/punkray/hiprt`), `PUNKRAY_HIPRT=0` (GPU traversal wit
 `PUNKRAY_DEBUG=1` (prints AOV bindings and mesh primvars), `PUNKRAY_REVERSED_DEPTH=0/1`
 (Houdini's Vulkan viewport expects reversed depth, the default in the Houdini build),
 `PUNKRAY_PERSISTENT=0` (start a new pbrt for every render instead of keeping it between
-camera moves), `PUNKRAY_WARM_SPARE=0` (GPU: don't keep a second pbrt started and waiting).
+camera moves), `PUNKRAY_WARM_SPARE=0` (GPU: don't keep a second pbrt started and waiting),
+`PUNKRAY_SCENE_API=0` (write each render's scene as a .pbrt file for pbrt to read instead of
+sending it through the scene API; also what `PUNKRAY_PERSISTENT=0` does).
 
 ## Supported
 
