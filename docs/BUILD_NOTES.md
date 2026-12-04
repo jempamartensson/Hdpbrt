@@ -54,6 +54,9 @@ delegate still builds the .pbrt text, and `punkray::TextScene` (pbrt's `punkrayb
 built into the delegate from `-DPBRT_SOURCE`) turns it into API calls, sending only the view
 on a camera move. `PUNKRAY_SCENE_API=0`, `PUNKRAY_PERSISTENT=0` or a build without
 `-DPBRT_SOURCE` write `scene_N.pbrt` files instead. `pbrt:exportPath` writes the text either way.
+A changed world (anything beyond the view) goes to the running pbrt on the CPU
+(`TextScene::Replace`; pbrt frees the old world, PERFPLAN P1.1); on the GPU it takes a new
+process (the warm spare). `PUNKRAY_WORLD_IN_PLACE=0` always takes a new process.
 Debug: `PUNKRAY_KEEP_TMP=1` keeps them (scene_N.pbrt, mesh_N.ply, pbrt.log);
 `PUNKRAY_DEBUG=1` prints each mesh's primvars. `PUNKRAY_PBRT_EXECUTABLE` overrides pbrt's path
 (default: `pbrt` next to hdPunkRay.so).

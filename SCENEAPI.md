@@ -755,7 +755,7 @@ Removing the text writer is Jens's call.
 Delegate: `renderDelegate.cpp`, `renderPass.cpp`; `scripts/build.sh` (the Blender flavor gets
 `-DPBRT_SOURCE` too), `tests/gpu/collect_scenes.sh`, README, BUILD_NOTES. pbrt:
 `punkrayremote.cpp`, test in `punkrayapi_test.cpp`. Commits: pbrt fork `de6012d` (patch 91);
-Punk Ray: the commit with this entry.
+Punk Ray `ecdb39d`, pushed.
 
 **Done:**
 - **The switch.** The delegate sends every render through the scene API. Three things fall
@@ -792,3 +792,50 @@ Punk Ray: the commit with this entry.
 
 **Next (step 5 and later):** per-prim `Emit` with handles and Hydra's dirty bits (edits without
 a new process), PLYs as buffers. Whether the text writer goes is Jens's call.
+
+### Step 5a (2026-12-04): freeable CPU worlds (PERFPLAN P1.1, CPU part), pbrt patch 92
+
+Per-prim edits only pay off if a changed world can be rebuilt in the running process. pbrt
+never freed a world, so a rebuild there leaked the old one; that's why a world change took a
+new process. 5a frees CPU worlds; GPU worlds come later (P1.1's GPU part).
+
+Delegate: `hdPunkRay/session.cpp`. pbrt: `punkrayapi.cpp/.h`, `punkrayclient.*`,
+`punkrayrecord.h`, `punkrayremote.cpp`, `punkraybuilder.*`, `util/memory.*`,
+`util/buffercache.*`, the caches' files, `cpu/aggregates.*`, `cpu/render.*`, `gpu/memory.h`,
+`cmd/pbrt.cpp`, tests in `punkrayapi_test.cpp`. Commits: pbrt fork `4d822a6` (patch 92);
+Punk Ray: the commit with this entry.
+
+**Done:**
+- **Freed worlds.** On the CPU (volpath and wavefront) a world is built with the scene's
+  capture resource as pstd's default resource. A full rebuild deletes the CPU world and the
+  wavefront integrator, clears the world caches, then frees everything the capture holds.
+  GPU worlds are still retired.
+- **World caches.** Every global cache holding world-allocated objects registers a clear
+  function (`PunkRayRegisterWorldCache`): named spectra, image textures, ptex, VDB points and
+  volumes, point clouds, measured BxDFs, gamma encodings, triangle and bilinear meshes, the
+  buffer caches, displacement-graph images. `GPUVisibleNew`'s per-thread buffers restart per
+  world generation. The BVH's nodes and prims come from the world's allocator.
+- **`Reset()`** (stream version 2, `OpReset`) drops all entities and settings;
+  `TextScene::Replace` sends a changed world to the same Scene.
+- **glibc's adaptive mmap threshold** made later worlds' big blocks come from the per-thread
+  arenas, which fragmented: RSS grew ~2 MB per rebuild. `Scene::Create` fixes it at 256 KB.
+- **Delegate:** a world change on the CPU goes to the running pbrt (`Replace`) instead of a
+  new process. GPU world changes still take the warm spare. `PUNKRAY_WORLD_IN_PLACE=0` turns
+  it off; a failed render also takes a new process.
+- `punkray --replay a.prapi b.prapi ...` replays several streams in one process
+  (`--outfile` with `%s`).
+
+**Tests:**
+- `PunkRayAPI.FreedWorlds`: 50 rebuilds of a 180k-triangle textured world. RSS grows under
+  1 MB per 10 worlds and stays under 10 MB in total (it grew ~15 MB per world when retired).
+  The image after the rebuilds matches the first. Clean under ASan.
+- `TextScene` test: `Replace` gives the same image as a cold render of the edited text.
+- The 74 scenes as API streams replayed in one process, freeing each world before the next:
+  74/74 bit-identical to the text renders with volpath and with wavefront; ASan clean on both.
+- Delegate, 6 light edits on CPU (`world_edits.py`): 0.73-0.85 s per edit in place vs
+  1.32-1.99 s with a new process; final image bit-identical.
+- `pbrt_test`: 461/461 on CPU, 462/462 on GPU.
+
+**Next:** P1.1's GPU part (separate capture sets in `CUDATrackedMemoryResource`, L2 arena
+reset, HIPRT geometry destroy, GPU texture arrays), then per-prim `Emit` with dirty bits and
+PLYs as buffers.
