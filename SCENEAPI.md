@@ -618,7 +618,7 @@ Step 4 is big, so it goes in three parts, each committed on its own:
 
 `src/pbrt/punkrayclient.h/.cpp` (new), `punkrayrecord.h` (new, private), `punkrayapi.h/.cpp`,
 `punkrayremote.h/.cpp`, `punkraytrace.h/.cpp`, CMake target `punkray_client`, tests in
-`punkrayapi_test.cpp`. Commits: pbrt fork `0f35c43` (patch 89); Punk Ray: the commit with this entry (patches).
+`punkrayapi_test.cpp`. Commits: pbrt fork `0f35c43` (patch 89); Punk Ray `807f89f` (patches), pushed.
 
 **Done:**
 - **The split.** `punkrayclient.h` holds what a host needs: `SceneInterface`, `Params`,
@@ -666,3 +666,86 @@ transforms, which made the GPU run "differ".
 - Full CPU `pbrt_test`: 456/456.
 - The 80 scenes, text vs `--to-api-trace --api-stream <file> --replay`: 80/80
   bit-identical on CPU volpath, CPU `--wavefront` and `punkray-hip --gpu` (all exit 0).
+
+### Step 4b (2026-12-04): pbrt patch 90, delegate behind `PUNKRAY_SCENE_API=1`
+
+pbrt: `src/pbrt/punkraybuilder.h/.cpp` (new, in `punkray_client`), `punkraytext.h` (new,
+private), `punkrayclient.h/.cpp`, `parser.cpp`, `cmd/punkray_textclient.cpp` (new), tests in
+`punkrayapi_test.cpp`. Delegate: `session.h/.cpp`, `renderDelegate.cpp`, `CMakeLists.txt`.
+Commits: pbrt fork `3693689` (patch 90); Punk Ray: the commit with this entry.
+
+**Deviation from the plan (for Jens to agree on).** Section 6 and the 4b plan have each
+prim's `Write` get an `Emit`. 4b instead reads the delegate's finished scene text on the
+host side: `punkray::SceneBuilder` keeps pbrt's graphics state and turns the directives into
+the same `SceneInterface` calls the step 2 converter makes. That gives the API path with no
+change to any prim's code, and parity is easy to check (same text in, same calls out). What
+it does not give yet: PLY files are still written and read by pbrt (`plymesh` shapes, not
+buffers); no per-prim handles or dirty bits (a world edit sends the whole scene to a new
+process, as the text path does). The per-prim `Emit` can replace the text one prim type at a
+time later, with SceneBuilder as the reference.
+
+**Done:**
+- **SceneBuilder.** Attribute scopes, CTM (start/end keys), materials (anonymous ones made on
+  first use), named materials, textures (float/spectrum namespaces), media, area lights,
+  `Attribute` defaults, object definitions and instances. Consecutive `ObjectInstance`s with
+  the same layout become one `CopyBuffer` + `CreateInstances` (with `punkrayinstanceid`,
+  `punkraylinks`, primvars and N-key motion), as the converter groups them. Its trace equals
+  the converter's for the same text (`BuilderMatchesConverter`).
+- **Exact transforms.** Products use pbrt's compensated inner product with explicit FMAs, so
+  the bits don't depend on how the compiler contracts. Translate and Scale are exact. Rotate
+  uses pbrt's formula: bit-exact about the coordinate axes (all the delegate writes); about
+  other axes pbrt's own bits depend on its compiler (GCC `-O3 -march=native` contracts, the
+  HIP build uses `-ffp-contract=off`).
+- **Not supported (errors):** `LookAt`, `Include`, `Import`, `CoordinateSystem`,
+  `CoordSysTransform`, `TransformBegin/End`, a camera CTM made of anything but
+  `Transform`/`ConcatTransform`/`Identity`, and a second color space. The delegate writes
+  none of these.
+- **TextScene.** The first `Update` sends all of the text. Later ones send only the view
+  (lines before `WorldBegin` other than `Integrator`, `Accelerator`, `Option`, `ColorSpace`)
+  while the rest is byte-identical, so a camera move commits as a view rebind (patch 63's
+  path). It resets the filter to pbrt's default and deletes the old camera. This replaces
+  patch 63's `WorldKey` text diff on the API path.
+- **The alias table** (`hdpbrt*` -> `punkray*`) moved to the client and now also applies to
+  `Params::Parse`; the parser calls it from there. `Params` gained `GetStrings`, `GetInts`
+  and `GetFloats`.
+- **RemoteScene** sends each record under a mutex, so `Stop` may come from another thread.
+- **`punkray-textclient [--device cpu|gpu] [--trace] scene.pbrt out.prapi`** reads a .pbrt
+  file through SceneBuilder into a stream file (`punkray --replay` renders it).
+- **Delegate.** With `-DPBRT_SOURCE` the delegate builds `punkrayclient.cpp` and
+  `punkraybuilder.cpp` in and defines `PUNKRAY_SCENE_API`. With `PUNKRAY_SCENE_API=1`,
+  `StartRender` calls `PbrtSession::StartApi` instead of writing the scene file
+  (`pbrt:exportPath` still writes the text). `StartApi` runs `punkray --serve --api`, using
+  the warm spare when there is one, connects a `RemoteScene` and updates its `TextScene`.
+  Commit and Render run on a worker thread. The end comes back through an `ImageSink` on the
+  reader thread; the server loop turns it into the same "done ok/stopped/failed" handling as
+  the text path. Pixels still come over the display socket; the final image comes from the
+  film's PFM.
+- **Bug found and fixed:** a camera move during a Commit sent `Stop` before the `Render`
+  record. pbrt ignores a Stop when no render is running, so the stale render ran to the end.
+  On the GPU that took more than the 2 s stop wait, so every move killed the process (21
+  processes for 20 moves). Now the worker checks a stop flag under the same lock it holds to
+  send `Render`.
+
+**Tests:**
+- `pbrt_test --test-filter 'PunkRayAPI*'`: 14/14 on CPU and GPU. New: `BuilderMatchesConverter`,
+  `BuilderParity` (volpath and wavefront images bit-identical, camera transforms equal the
+  parser's), `BuilderErrors` (12 cases), `TextScene` (a camera move commits as "view" only;
+  a world or integrator change is refused).
+- Full `pbrt_test`: 460/460 on CPU, 461/461 on GPU.
+- The 80 scenes through `punkray-textclient` and `--replay` vs text: 75/80 bit-identical on
+  CPU volpath, CPU wavefront and GPU. The 5 others (`pbrt_inst`, `pbrt_inst2`,
+  `pbrt_moving2`, `pbrt_movingN`, `pbrt_pvinst`) are hand-written scenes using `LookAt`,
+  which is refused, as expected.
+- The delegate in Houdini (hython), text path vs `PUNKRAY_SCENE_API=1`, on the 13 USD test
+  scenes in `tests/`: 13/13 final images bit-identical on CPU and on GPU, and the API runs
+  wrote no scene file.
+- Live (headless `UsdImagingGL` engine, `tests/restart/restart_timing.py` and two variants):
+  - Camera orbit, 8 moves: median restart 0.17 s with the API (0.18 s text), one process,
+    on both CPU and GPU.
+  - 20 moves, each stopping a 64 spp render: final image after 1.59 s CPU / 1.50 s GPU with
+    the API (1.53 / 1.50 s text). One process plus the spare.
+  - 6 light edits, one during a render: the same times as text on both devices, no errors.
+
+**Left for 4c:** the generated scenes of section 8's 80 through the delegate, the Houdini
+viewport tests (`tests/viewport`) in API mode, then making the API path the default.
+Removing the text writer is Jens's call.

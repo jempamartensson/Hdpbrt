@@ -1601,7 +1601,12 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         }
         text.replace(text.find(limitsMark), limitsMark.size(), params);
     }
-    {
+    // SCENEAPI.md step 4b: PUNKRAY_SCENE_API=1 sends the scene through the scene
+    // API (`punkray --serve --api`, read on this side by punkray::SceneBuilder)
+    // instead of a file. (Being tested; the text path is the default.)
+    const bool sceneApi =
+        HdPunkRay_Getenv("SCENE_API", "0") == "1" && punkray::PbrtSession::HaveSceneApi();
+    if (!sceneApi) {
         std::ofstream f(sceneFile);
         f << text;
         if (!f) {
@@ -1690,6 +1695,9 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             if (TfStringStartsWith(kv.first.GetString(), "pbrt:"))
                 _statsSettings[kv.first.GetString()] = kv.second;
     }
+    if (sceneApi)
+        return _session.StartApi(exe, text, GetWorkingSpace().pbrtName, pfm, log, width, height,
+                                 threads, extra, warmSpare);
     return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra,
                           persistent, warmSpare);
 }

@@ -101,12 +101,25 @@ else()
   message(FATAL_ERROR "PUNKRAY_FLAVOR must be houdini or blender")
 endif()
 
+# The scene API's client (SCENEAPI.md step 4b): pbrt's punkrayclient.cpp and
+# punkraybuilder.cpp need no pbrt code, so they are built into the delegate
+# from -DPBRT_SOURCE. Without it the delegate writes scene files only.
+set(PBRT_SOURCE "" CACHE PATH "pbrt-v4 source tree (NanoVDB headers, scene API client)")
+if(PBRT_SOURCE AND EXISTS ${PBRT_SOURCE}/src/pbrt/punkraybuilder.cpp)
+  target_sources(hdPunkRay PRIVATE ${PBRT_SOURCE}/src/pbrt/punkrayclient.cpp
+                                   ${PBRT_SOURCE}/src/pbrt/punkraybuilder.cpp)
+  # Only pbrt/punkray*.h are included; the directory holds pbrt's other headers too.
+  target_include_directories(hdPunkRay PRIVATE ${PBRT_SOURCE}/src)
+  target_compile_definitions(hdPunkRay PRIVATE PUNKRAY_SCENE_API=1)
+else()
+  message(STATUS "hdPunkRay: no PBRT_SOURCE with the scene API client: scene files only")
+endif()
+
 # punkray_vdb2nvdb: OpenVDB -> NanoVDB for volumes (Houdini flavor; it's a
 # standalone tool, so the Blender flavor can use the same binary). Built with
 # pbrt's own NanoVDB headers (-DPBRT_SOURCE=<pbrt-v4 source>) so the file
 # version matches pbrt's reader; pbrt's OpenToNanoVDB.h predates OpenVDB 11's
 # 64-bit nodeCount(), so a fixed copy is generated.
-set(PBRT_SOURCE "" CACHE PATH "pbrt-v4 source tree (for NanoVDB headers)")
 if(PUNKRAY_FLAVOR STREQUAL "houdini" AND PBRT_SOURCE AND EXISTS ${HFS}/dsolib/libopenvdb_sesi.so)
   set(_nano ${PBRT_SOURCE}/src/ext/openvdb/nanovdb)
   file(READ ${_nano}/nanovdb/util/OpenToNanoVDB.h _o2n)

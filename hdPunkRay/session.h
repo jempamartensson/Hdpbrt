@@ -9,6 +9,7 @@
 #include <condition_variable>
 #include <deque>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -37,6 +38,21 @@ public:
                int width, int height, int nThreads,
                const std::vector<std::string> &extraArgs = {},
                bool persistent = false, bool warmSpare = false);
+
+    // SCENEAPI.md step 4b: the scene goes through the scene API instead of
+    // a file: sceneText (the .pbrt text StartRender writes) is read on this
+    // side (punkray::SceneBuilder) and sent to `punkray --serve --api`, which
+    // stays between renders. When the command line and the world (the text
+    // from WorldBegin, plus the Integrator, Accelerator and Option lines) are
+    // those of the last render, only the view (film, sampler, filter,
+    // camera) is sent again and pbrt rebinds its world (patch 63's camera
+    // path). colorSpace: the ColorSpace the text names. False: this build has
+    // no scene API (HaveSceneApi) or pbrt didn't start.
+    bool StartApi(const std::string &pbrtExe, const std::string &sceneText,
+                  const std::string &colorSpace, const std::string &outputPfm,
+                  const std::string &logFile, int width, int height, int nThreads,
+                  const std::vector<std::string> &extraArgs, bool warmSpare);
+    static bool HaveSceneApi();
 
     // Stop the running render, if any (a persistent pbrt is asked to stop
     // and kept; one that doesn't answer within 2 s is killed).
@@ -87,16 +103,22 @@ private:
         pid_t pid = 0;
         int fd = -1;
         std::string key, log;
+        bool api = false;  // `--serve --api`; once connected its fd is the API's
     };
 
     // Starts pbrt with args; stdinFd (or /dev/null when < 0) as stdin and
     // stdout/stderr to logFile. Returns the pid, or 0.
     pid_t _Spawn(const std::vector<std::string> &args, int stdinFd,
                  const std::string &logFile);
-    // Starts `args --serve --persistent` with a socket on stdin.
+    // Starts `args --serve --persistent` (api: `args --serve --api`) with a
+    // socket on stdin.
     Proc _SpawnServe(const std::vector<std::string> &args, const std::string &key,
-                     const std::string &logFile);
-    static void _Kill(Proc *p);
+                     const std::string &logFile, bool api = false);
+    // Clears the image buffers for a render of width x height.
+    void _ResetImage(int width, int height, const std::string &outputPfm);
+    void _StopApi();
+    // Kills p (the active process: its API connection closes first).
+    void _Kill(Proc *p);
     bool _Send(const Proc &p, const std::string &line);
     // Waits up to timeout seconds for a reply from the active process that
     // starts with one of prefixes; "" on timeout or when it exits.
@@ -140,6 +162,14 @@ private:
     std::map<std::string, std::string> _stats;
     mutable size_t _memCurrent = 0, _memPeak = 0;
     void _ResetStats();
+
+    // The scene API connection to the active process (StartApi).
+    struct Api;
+    std::unique_ptr<Api> _api;
+    // Set by the API's reader thread when a render ends: 1 done, 2 stopped,
+    // 3 failed; _ServerLoop takes the last pixels and the image then.
+    std::atomic<int> _apiEnd{0};
+    void _DropApi();
 
     // Lines the active process wrote on its socket (read by _ServerLoop).
     std::mutex _replyMutex;

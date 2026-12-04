@@ -4,6 +4,12 @@
 #include "session.h"
 #include <algorithm>
 #include <limits>
+#include <sstream>
+
+#ifdef PUNKRAY_SCENE_API
+#include <pbrt/punkraybuilder.h>
+#include <pbrt/punkrayclient.h>
+#endif
 
 #include <arpa/inet.h>
 #include <chrono>
@@ -29,6 +35,77 @@ static double _Now()
     using namespace std::chrono;
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
+
+// SCENEAPI.md step 4b: the scene API connection (StartApi, below).
+#ifdef PUNKRAY_SCENE_API
+
+namespace {
+
+// The render's end, from the API connection's reader thread (pixels come
+// over the display connection as before; the final image from the film's
+// file).
+class EndSink : public punkray::ImageSink {
+public:
+    EndSink(std::atomic<int> *end, std::string log) : _end(end), _log(std::move(log)) {}
+    void Begin(const punkray::FilmLayout &) override { _stopped = false; }
+    void Progress(const punkray::RenderProgress &p) override
+    {
+        if (p.stage == "Stopped")
+            _stopped = true;
+    }
+    void Message(punkray::LogLevel level, std::string_view text) override
+    {
+        if (FILE *f = fopen(_log.c_str(), "ab")) {
+            fprintf(f, "%s%.*s\n",
+                    level == punkray::LogLevel::Error     ? "Error: "
+                    : level == punkray::LogLevel::Warning ? "Warning: "
+                                                          : "",
+                    int(text.size()), text.data());
+            fclose(f);
+        }
+    }
+    void End(const punkray::Status &s) override
+    {
+        if (!s.ok)
+            Message(punkray::LogLevel::Error, s.message);
+        _end->store(!s.ok ? 3 : _stopped ? 2 : 1);
+    }
+
+private:
+    std::atomic<int> *_end;
+    std::string _log;
+    std::atomic<bool> _stopped{false};
+};
+
+} // namespace
+
+struct PbrtSession::Api {
+    std::unique_ptr<EndSink> sink;  // (outlives the connection's reader)
+    std::unique_ptr<punkray::RemoteScene> scene;
+    // The scene text sent: the whole first time, then the view while the
+    // world stays the same.
+    std::unique_ptr<punkray::TextScene> text;
+    // Commit (pbrt builds the world: seconds) and Render, off the host's
+    // thread. Joined after the process is killed (a Commit waiting for it
+    // returns then).
+    std::thread worker;
+    // A Stop before the Render record is sent: pbrt ignores a Stop with no
+    // render running, so the worker doesn't start it. (The mutex orders the
+    // flag and the two records.)
+    std::mutex renderMutex;
+    bool stopRequested = false;
+    ~Api()
+    {
+        if (worker.joinable())
+            worker.join();
+    }
+};
+
+#else
+
+struct PbrtSession::Api {};
+
+#endif  // PUNKRAY_SCENE_API
 
 PbrtSession::PbrtSession()
 {
@@ -176,7 +253,7 @@ pid_t PbrtSession::_Spawn(const std::vector<std::string> &args, int stdinFd,
 
 PbrtSession::Proc PbrtSession::_SpawnServe(const std::vector<std::string> &args,
                                            const std::string &key,
-                                           const std::string &logFile)
+                                           const std::string &logFile, bool api)
 {
     Proc p;
     int fds[2];
@@ -184,7 +261,7 @@ PbrtSession::Proc PbrtSession::_SpawnServe(const std::vector<std::string> &args,
         return p;
     std::vector<std::string> serveArgs = args;
     serveArgs.push_back("--serve");
-    serveArgs.push_back("--persistent");
+    serveArgs.push_back(api ? "--api" : "--persistent");
     p.pid = _Spawn(serveArgs, fds[1], logFile);
     close(fds[1]);
     if (p.pid <= 0) {
@@ -195,6 +272,7 @@ PbrtSession::Proc PbrtSession::_SpawnServe(const std::vector<std::string> &args,
     p.fd = fds[0];
     p.key = key;
     p.log = logFile;
+    p.api = api;
     return p;
 }
 
@@ -205,6 +283,9 @@ void PbrtSession::_Kill(Proc *p)
         int status = 0;
         waitpid(p->pid, &status, 0);
     }
+    // The API connection after the process: a Commit waiting for it returns.
+    if (p == &_active)
+        _DropApi();
     if (p->fd >= 0)
         close(p->fd);
     *p = Proc();
@@ -246,23 +327,7 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     Stop();
     if (_listenFd < 0)
         return false;
-
-    {
-        std::lock_guard<std::mutex> lock(_imageMutex);
-        _width = width;
-        _height = height;
-        _image.assign(size_t(width) * height * 3, 0.f);
-        _depth.assign(size_t(width) * height, std::numeric_limits<float>::infinity());
-        _primIds.assign(size_t(width) * height, -1.f);
-        _instanceIds.assign(size_t(width) * height, -1.f);
-        _alpha.assign(size_t(width) * height, 1.f);
-        _hasData = false;
-        _hasDepth = false;
-        _hasIds = false;
-        _hasAlpha = false;
-        _aovs.clear();
-        _displayTitle = outputPfm;
-    }
+    _ResetImage(width, height, outputPfm);
     _outputPfm = outputPfm;
     _logFile = logFile;
     unlink(outputPfm.c_str());
@@ -381,11 +446,40 @@ bool PbrtSession::Start(const std::string &pbrtExe, const std::string &sceneFile
     return true;
 }
 
+void PbrtSession::_ResetImage(int width, int height, const std::string &outputPfm)
+{
+    std::lock_guard<std::mutex> lock(_imageMutex);
+    _width = width;
+    _height = height;
+    _image.assign(size_t(width) * height * 3, 0.f);
+    _depth.assign(size_t(width) * height, std::numeric_limits<float>::infinity());
+    _primIds.assign(size_t(width) * height, -1.f);
+    _instanceIds.assign(size_t(width) * height, -1.f);
+    _alpha.assign(size_t(width) * height, 1.f);
+    _hasData = false;
+    _hasDepth = false;
+    _hasIds = false;
+    _hasAlpha = false;
+    _aovs.clear();
+    _displayTitle = outputPfm;
+}
+
 void PbrtSession::Stop()
 {
     std::unique_lock<std::mutex> lock(_procMutex);
     if (_active.pid > 0 && !_finished.load()) {
-        if (_active.fd >= 0) {
+        if (_active.api && _api) {
+            // The API's Stop: pbrt stops between tiles/passes; the end comes
+            // back through _apiEnd (read by _ServerLoop).
+            _StopApi();
+            lock.unlock();
+            const double end = _Now() + 2.0;
+            while (!_finished.load() && _Now() < end)
+                std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            lock.lock();
+            if (!_finished.load())
+                _Kill(&_active);
+        } else if (_active.fd >= 0) {
             // A persistent pbrt stops between tiles/passes and keeps its world.
             bool sent = _Send(_active, "stop");
             lock.unlock();
@@ -440,7 +534,7 @@ void PbrtSession::_Reap(bool block)
     if (r != pid)
         return;
     _active.pid = 0;  // reaped
-    const bool serve = _active.fd >= 0;
+    const bool serve = _active.fd >= 0 || _active.api;
     _Kill(&_active);
     _pid = 0;
     {
@@ -752,11 +846,177 @@ void PbrtSession::_ServerLoop()
                 }
             }
         }
+        if (const int end = _apiEnd.exchange(0)) {
+            // pbrt closed the display before the end came: its last pixels.
+            readDisplay(true);
+            const bool wasFinished = _finished.load();  // (stopped or killed: no failure)
+            _HandleReply(end == 1 ? "done\tok" : end == 2 ? "done\tstopped" : "done\tfailed");
+            if (end == 3 && !wasFinished)
+                _ReportFailure(0);
+        }
         if (_pid.load() > 0)
             _Reap(false);
     }
     if (conn >= 0)
         close(conn);
 }
+
+///////////////////////////////////////////////////////////////////////////
+// SCENEAPI.md step 4b: the scene through the scene API.
+
+#ifdef PUNKRAY_SCENE_API
+
+bool PbrtSession::HaveSceneApi() { return true; }
+
+void PbrtSession::_DropApi() { _api.reset(); }
+
+void PbrtSession::_StopApi()
+{
+    if (_api && _api->scene) {
+        std::lock_guard<std::mutex> lock(_api->renderMutex);
+        _api->stopRequested = true;
+        _api->scene->Stop();
+    }
+}
+
+bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneText,
+                           const std::string &colorSpace, const std::string &outputPfm,
+                           const std::string &logFile, int width, int height, int nThreads,
+                           const std::vector<std::string> &extraArgs, bool warmSpare)
+{
+    Stop();
+    if (_listenFd < 0)
+        return false;
+    _ResetImage(width, height, outputPfm);
+    _outputPfm = outputPfm;
+    unlink(outputPfm.c_str());
+
+    const std::string display = "127.0.0.1:" + std::to_string(_port);
+    std::vector<std::string> args = {pbrtExe, "--display-server", display, "--display-stats"};
+    if (nThreads > 0) {
+        args.push_back("--nthreads");
+        args.push_back(std::to_string(nThreads));
+    }
+    for (const std::string &a : extraArgs)
+        args.push_back(a);
+    std::string key = "api\n";
+    for (const std::string &a : args)
+        key += a + '\n';
+    const std::string logDir = logFile.substr(0, logFile.find_last_of('/'));
+
+    std::unique_lock<std::mutex> lock(_procMutex);
+    if (!warmSpare || _spare.key != key)
+        _Kill(&_spare);
+    if (_active.pid > 0 && (!_active.api || _active.key != key || !_api))
+        _Kill(&_active);
+    auto fail = [&](const std::string &why) {
+        fprintf(stderr, "hdPunkRay: scene API: %s\n", why.c_str());
+        if (FILE *f = fopen(_logFile.c_str(), "ab")) {
+            fprintf(f, "Error: scene API: %s\n", why.c_str());
+            fclose(f);
+        }
+        _Kill(&_active);
+        _pid = 0;
+        _failed = true;
+        _finished = true;
+        return false;
+    };
+
+    const bool keep = _active.pid > 0 && _api->text->CanUpdate(sceneText);
+    punkray::Status st;
+    if (keep) {
+        // The world as last time: the view alone (pbrt rebinds the world).
+        _logFile = _active.log;
+        if (!(st = _api->text->Update(sceneText)))
+            return fail(st.message);
+    } else {
+        if (_active.pid > 0)
+            _Kill(&_active);
+        Proc p;
+        if (warmSpare && _spare.pid > 0) {
+            int status = 0;
+            if (waitpid(_spare.pid, &status, WNOHANG) == 0) {
+                p = _spare;
+                _spare = Proc();
+            } else {
+                _spare.pid = 0;  // it died (now reaped)
+                _Kill(&_spare);
+            }
+        }
+        if (p.pid <= 0)
+            p = _SpawnServe(args, key, logFile, true);
+        if (p.pid <= 0)
+            return fail("cannot start " + pbrtExe);
+        punkray::SceneOptions so;
+        so.device = std::find(extraArgs.begin(), extraArgs.end(), "--gpu") != extraArgs.end()
+                        ? "gpu"
+                        : "cpu";
+        so.threads = nThreads;
+        so.colorSpace = colorSpace;
+        punkray::RemoteOptions ro;
+        ro.displayServer = display;
+        auto api = std::make_unique<Api>();
+        // pbrt's output goes to the log the process was started with.
+        _logFile = p.log;
+        api->sink = std::make_unique<EndSink>(&_apiEnd, p.log);
+        const int fd = p.fd;
+        p.fd = -1;  // the connection owns it from here
+        _active = p;
+        _pid = 0;
+        api->scene = punkray::RemoteScene::Connect(fd, so, ro, &st);
+        if (!api->scene)
+            return fail(st.message);
+        api->text = std::make_unique<punkray::TextScene>(*api->scene, colorSpace);
+        _api = std::move(api);
+        if (!(st = _api->text->Update(sceneText)))
+            return fail(st.message);
+        std::lock_guard<std::mutex> sl(_statsMutex);
+        _memCurrent = _memPeak = 0;  // a new process
+    }
+    _apiEnd = 0;
+    _failed = false;
+    _finished = false;
+    _ResetStats();
+    _startTime = _Now();
+    _pid = _active.pid;
+    Api *a = _api.get();
+    if (a->worker.joinable())
+        a->worker.join();  // the last render's (Render returns at once)
+    a->stopRequested = false;
+    a->worker = std::thread([this, a]() {
+        punkray::Status s = a->scene->Commit();
+        if (s) {
+            std::lock_guard<std::mutex> lock(a->renderMutex);
+            if (a->stopRequested) {
+                _apiEnd = 2;  // stopped before it started
+                return;
+            }
+            s = a->scene->Render(a->sink.get());
+        }
+        if (!s) {
+            a->sink->Message(punkray::LogLevel::Error, "scene API: " + s.message);
+            _apiEnd = 3;
+        }
+    });
+    // L4 A: the next process starts initializing now.
+    if (warmSpare && _spare.pid <= 0)
+        _spare = _SpawnServe(args, key,
+                             logDir + "/pbrt_spare_" + std::to_string(++_spareCount) + ".log",
+                             true);
+    return true;
+}
+
+#else  // no scene API in this build
+bool PbrtSession::HaveSceneApi() { return false; }
+void PbrtSession::_DropApi() { _api.reset(); }
+void PbrtSession::_StopApi() {}
+bool PbrtSession::StartApi(const std::string &, const std::string &, const std::string &,
+                           const std::string &, const std::string &, int, int, int,
+                           const std::vector<std::string> &, bool)
+{
+    return false;
+}
+
+#endif  // PUNKRAY_SCENE_API
 
 } // namespace punkray
