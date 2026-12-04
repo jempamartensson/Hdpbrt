@@ -1,0 +1,668 @@
+# SCENEAPI.md: Punk Ray's scene API (PERFPLAN P1.0)
+
+Written 2026-12-03 from the theory thread. Jens answered the open questions the same day
+(section 10); the design is ready for a working session to start step 1.
+
+- **Context:** `~/dev/punk-manager/ARCHITECTURE.md` (render servers, runtime format) and
+  PERFPLAN P1 (live edits).
+- **Rules:** as in CLAUDE.md:
+  - builds at no more than -j8 inside the memory cap;
+  - no sudo;
+  - never install over a `.so` that a running Houdini has loaded.
+
+## 1. Goal
+
+Hosts (HdPunkRay, Punk-Manager's render servers, tests) build and edit Punk Ray's scene through
+a C++ API instead of writing pbrt text and PLY files. The API is the foundation for:
+
+- live edits without restarting pbrt (PERFPLAN P1.3–P1.7);
+- render servers that link Punk Ray directly (ARCHITECTURE 3.4, PERFPLAN P1.8);
+- the runtime format, which is a snapshot of what the API built (PERFPLAN P10);
+- deferred procedurals as a shape type (PERFPLAN P12).
+
+**Not in scope here:** the transport between Punk-Manager and its render servers (local socket
+vs gRPC). It's decided after the API exists (Jens, 2026-12-03). The API's own serialized form
+for the Houdini child process (section 6) is in scope: HdPunkRay needs it.
+
+## 2. How pbrt builds a scene today (what the API plugs into)
+
+```
+.pbrt text ──Parser──► ParserTarget = BasicSceneBuilder ──► BasicScene (entities)
+   (graphics state: transform stack, attributes,               │ Create* functions
+    current material, media, ObjectBegin/End)                  ▼
+                                                   runtime objects: textures, materials, lights,
+                                                   media, primitives, aggregate / wavefront
+                                                   aggregate (CPU BVH or HIPRT), camera, film,
+                                                   sampler, integrator
+```
+
+- **Entities** (`scene.h`): `ShapeSceneEntity`, `AnimatedShapeSceneEntity`, `LightSceneEntity`,
+  `CameraSceneEntity`, `TextureSceneEntity`, `MediumSceneEntity`, materials as `SceneEntity`,
+  `InstanceDefinitionSceneEntity`, `InstanceSceneEntity` (with Punk Ray's per-instance
+  primvars). Each holds a type name, a `ParameterDictionary` and transforms.
+- **Every Punk Ray feature reads its settings through `ParameterDictionary`** in the `Create*`
+  functions: about 290 `parameters.Get*` calls across scene, shapes, materials and lights. The
+  85 patches added parameters, not new entry points.
+- **Meshes** come from `plymesh` (`shapes.cpp`, about line 1580). `TriQuadMesh::ReadPLY(filename)`
+  loads the file; everything after it (displacement and dicing, vector and procedural
+  displacement, motion poses, per-vertex primvars) works on the `TriQuadMesh`.
+- **The persistent session (patch 63)** keeps a built world (`PunkRayCPUWorld`, or the
+  wavefront integrator) and rebinds camera/film/sampler. The render origin is fixed to the
+  first camera's (`punkrayWorldFromRender`).
+
+**Design consequence:** the API sits at the entity level. It produces the same entities the
+parser does, with the same `ParameterDictionary` parameters, and reuses every `Create*`
+function unchanged. That makes coverage of all existing features automatic, and makes
+bit-identity with the text path a natural test.
+
+## 3. Principles
+
+1. **Two layers.** The API owns a *description* (handles → entities with parameters, plus
+   explicit transforms and bindings). `Commit()` turns the description into runtime objects.
+   - At first, Commit rebuilds the whole runtime (still much faster than today: no text, no
+     PLY files, no parsing).
+   - Later phases make Commit incremental per kind of change (PERFPLAN P1.3 lights first). Any
+     change kind without an incremental path falls back to a full rebuild: the same fallback
+     the persistent session's `declined` gives today.
+2. **Parameters stay pbrt's.** `punkray::Params` is a small typed builder that produces a
+   `ParsedParameterVector`. Parameter names, types and meanings are exactly those of the `.pbrt`
+   format (including every `punkray*` name), so the API needs no per-feature code and the
+   format docs remain the reference.
+3. **No graphics state.** No transform stack, no "current material", no `AttributeBegin`. Every
+   object gets its transform (with motion keys), material, media and attributes explicitly.
+   The parser keeps its state machine; the API doesn't need one.
+4. **Zero-copy buffers.**
+   - Large arrays (P, N, uv, indices, primvars, motion poses, instance transforms) are
+     `BufferHandle`s.
+   - The host either hands over ownership (`std::shared_ptr<const void>` plus a size, no copy),
+     or asks the API to copy.
+   - Parameters can reference a buffer, so `plymesh`-style shapes read `TriQuadMesh` data from
+     buffers instead of `ReadPLY`.
+5. **World-space input, fixed render origin.**
+   - Hosts give world-space transforms.
+   - The render-from-world transform is chosen once, when the scene is created: the first
+     camera's position by default, as in patch 63. It stays fixed, so camera moves don't touch
+     any other object.
+   - `SetRenderOrigin()` moves it explicitly, which causes a full rebuild. Hosts call it if the
+     camera ends up very far from the origin.
+6. **Explicit errors.** API calls validate what they can (types, sizes, handle kinds) and return
+   errors rather than aborting. pbrt's `ErrorExit` inside the `Create*` functions still exits the
+   process at first. That's acceptable for the child process (the host respawns it) and is
+   turned into recoverable errors in PERFPLAN P1.8.
+7. **Text and API meet at the entities.** The parser keeps using `BasicSceneBuilder`, and the
+   API fills a `BasicScene` the same way. Neither goes through the other.
+   - `WriteText()` turns the API's description back into `.pbrt` text, via the existing
+     `FormattingParserTarget` where possible. That keeps `pbrt:exportPath` and makes any API
+     scene debuggable as a file.
+   - This replaces PERFPLAN P1.0's earlier wording ("the text parser becomes a client of the
+     API"): the same result, with less risk.
+
+## 4. The API (sketch)
+
+File: `src/pbrt/punkrayapi.h` / `.cpp`, namespace `punkray` (decided 2026-12-03). pbrt's own types
+are used as `pbrt::` inside it. A sketch to agree on, not final signatures.
+
+```cpp
+namespace punkray {
+
+using pbrt::Float; using pbrt::Point3f; using pbrt::RGB; using pbrt::SquareMatrix;
+namespace pstd = pbrt::pstd;
+
+// Typed handles: a kind tag + an id. Ids are never reused within a Scene.
+template <typename Tag> struct Handle { uint64_t id = 0; explicit operator bool() const; };
+using BufferHandle = Handle<struct BufferTag>;     using TextureHandle  = Handle<struct TextureTag>;
+using MaterialHandle = Handle<struct MaterialTag>; using MediumHandle   = Handle<struct MediumTag>;
+using ShapeHandle = Handle<struct ShapeTag>;       using PrototypeHandle = Handle<struct ProtoTag>;
+using InstancesHandle = Handle<struct InstTag>;    using LightHandle    = Handle<struct LightTag>;
+using CameraHandle = Handle<struct CameraTag>;
+
+enum class ElemType { Float, Int, Point2, Point3, Vector3, Normal3, Matrix4 };
+
+struct Status { bool ok = true; std::string message; };
+
+// Parameters: same names/types as .pbrt ("float roughness", "rgb reflectance", "texture
+// reflectance", "spectrum eta", "string filename", "integer indices", "point3 P", ...).
+class Params {
+  public:
+    Params &Float(std::string_view name, pstd::span<const Float> v);
+    Params &Int(std::string_view name, pstd::span<const int> v);
+    Params &Bool(std::string_view name, bool v);
+    Params &String(std::string_view name, std::string_view v);
+    Params &Point3(std::string_view name, pstd::span<const Point3f> v);   // also Point2, Vector3, Normal3
+    Params &Rgb(std::string_view name, RGB v);
+    Params &Blackbody(std::string_view name, Float kelvin);
+    Params &Spectrum(std::string_view name, pstd::span<const Float> lambdaValuePairs);
+    Params &NamedSpectrum(std::string_view name, std::string_view spectrumName);
+    Params &Texture(std::string_view name, TextureHandle t);
+    Params &Buffer(std::string_view name, BufferHandle b);   // "point3 P" etc. from a buffer
+};
+
+struct XformKeys {                      // world-from-object; one key = static
+    pstd::span<const Float> times;      // shutter-relative, as patch 6's N-key motion
+    pstd::span<const SquareMatrix<4>> worldFromObject;
+};
+
+struct ShapeBinding {
+    MaterialHandle material;            // or none: default material
+    std::optional<Params> areaLight;    // "diffuse" area light parameters, emission texture (patch 46)
+    MediumHandle inside, outside;
+    bool reverseOrientation = false;
+    XformKeys xform;                    // ignored for shapes inside a prototype
+};
+
+struct SceneOptions {                   // fixed for the Scene's lifetime
+    std::string device = "cpu";         // cpu | gpu; integrator choice is a render setting
+    int gpuDevice = -1;
+    int threads = 0;
+    std::string colorSpace = "srgb";    // the ColorSpace directive (ACEScg: patch 36)
+    std::optional<Point3f> renderOrigin;  // default: first camera's position at first Commit
+};
+
+class Scene {
+  public:
+    static std::unique_ptr<Scene> Create(const SceneOptions &opts);
+
+    // Buffers
+    BufferHandle CreateBuffer(ElemType type, size_t count, std::shared_ptr<const void> data);
+    BufferHandle CopyBuffer(ElemType type, size_t count, const void *data);
+
+    // Description objects; type names are pbrt's ("imagemap", "punkraylayered", "plymesh",
+    // "trianglemesh", "curve", "punkraysplats", "sphere", "spotlight", "realistic", ...)
+    TextureHandle CreateFloatTexture(std::string_view type, Params p);
+    TextureHandle CreateSpectrumTexture(std::string_view type, Params p);
+    MaterialHandle CreateMaterial(std::string_view type, Params p);
+    MediumHandle CreateMedium(std::string_view type, Params p, XformKeys xform);
+    ShapeHandle CreateShape(std::string_view type, Params p, ShapeBinding b);
+    PrototypeHandle CreatePrototype(pstd::span<const ShapeHandle> shapes,
+                                    pstd::span<const LightHandle> lights = {});  // patch 47
+    InstancesHandle CreateInstances(PrototypeHandle proto,
+                                    BufferHandle worldFromInstance,   // Matrix4 per instance (x keys)
+                                    pstd::span<const Float> keyTimes = {},
+                                    Params perInstance = {});         // punkray instance primvars (patch 48)
+    LightHandle CreateLight(std::string_view type, Params p, XformKeys xform, MediumHandle m = {});
+    CameraHandle CreateCamera(std::string_view type, Params p, XformKeys xform, MediumHandle m = {});
+
+    // Render-level settings (the header part of a .pbrt file)
+    void SetFilm(std::string_view type, Params p);        // AOVs, sensor, film stock, limits, ...
+    void SetSampler(std::string_view type, Params p);
+    void SetFilter(std::string_view type, Params p);
+    void SetIntegrator(std::string_view type, Params p);
+    void SetAccelerator(std::string_view type, Params p);
+    void SetCamera(CameraHandle c);                       // the active camera
+    void SetOption(std::string_view name, std::string_view value);
+
+    // Edits: change the description; nothing is rebuilt until Commit
+    Status SetParams(/* any handle */ auto h, Params p, bool replace = false);  // merge or replace
+    Status SetTransform(/* shape, light, camera, medium */ auto h, XformKeys xform);
+    Status SetBinding(ShapeHandle s, ShapeBinding b);
+    Status SetInstances(InstancesHandle i, BufferHandle worldFromInstance, Params perInstance = {});
+    Status UpdateBuffer(BufferHandle b, std::shared_ptr<const void> data, size_t count);
+    Status Delete(/* any handle */ auto h);
+    Status SetRenderOrigin(Point3f p);
+
+    // Build or update runtime objects from the description.
+    struct CommitReport { bool fullRebuild; std::vector<std::string> rebuilt; double seconds; };
+    Status Commit(CommitReport *report = nullptr);
+
+    // Rendering (one render at a time per Scene)
+    Status Render(ImageSink *sink);   // returns at once; progress and pixels go to the sink
+    void Stop();                      // per tile (CPU) / per pass (wavefront), as patch 63
+    Status Wait();
+
+    // Debug and P10
+    Status WriteText(std::ostream &os) const;   // .pbrt text of the description (pbrt:exportPath)
+    Status Snapshot(const std::string &dir) const;   // P10, later
+};
+
+// Where pixels go. The display-server (tev protocol) client is one implementation (the child
+// process today); an in-process sink writes into the host's buffers (render servers).
+class ImageSink {
+  public:
+    virtual ~ImageSink();
+    virtual void Begin(const FilmLayout &layout) = 0;       // resolution, channels/AOVs
+    virtual void Tile(const ImageTile &tile) = 0;           // a region of channels, thread-safe
+    virtual void Progress(const RenderProgress &p) = 0;     // stage, spp, stats (patch 69)
+    virtual void Message(LogLevel level, std::string_view text) = 0;   // warnings (patch 70)
+    virtual void End(Status status) = 0;
+};
+
+}  // namespace punkray
+```
+
+**Notes on the sketch:**
+- `CreateShape("plymesh", params.Buffer("point3 P", pb).Buffer("integer indices", ib)...)`
+  stands for the `TriQuadMesh` source. The `plymesh` creation code gets one change: a mesh source
+  that is either `ReadPLY(filename)` or the buffers. Everything after that is untouched:
+  displacement, dicing, poses, primvars.
+- Motion poses (patches 5, 42) are buffers per pose (`"point3 P"` per time key). Their parameter
+  names follow how the PLY poses are passed today (check the delegate's `motion` PLYs and the
+  `plymesh` pose parameters).
+- Light linking and shadow linking (patches 9, 31) are already parameters (`punkraylinks`,
+  `punkraylightlink`, `punkrayshadowlink`), so they ride in `Params`.
+- Shapes used directly (not in a prototype) are what the parser makes outside `ObjectBegin`.
+  Prototypes and instances map to `InstanceDefinitionSceneEntity` and `InstanceSceneEntity`.
+- **ParameterDictionary's color space.** Parameters are interpreted in the color space that
+  applies to them (`ColorSpace` directive or SceneOptions). The API passes it exactly as the
+  builder does, so `rgb` values mean the same in both paths.
+
+## 5. Commit, edits and threading
+
+- **Description edits** are cheap and only mark handles dirty, with a change kind: params,
+  transform, binding, buffer, created, deleted.
+- **`Commit()`** works out what to rebuild:
+  - **Stage 1 (P1.0):** anything dirty → build a fresh `BasicScene` from the whole description
+    and run the existing build path (CPU: `PunkRayBuildCPUWorld`; wavefront/GPU: the integrator
+    with its aggregate). Camera/film/sampler-only changes use patch 63's rebind, as today. This
+    already removes text and PLY files; P1.1 (freeable worlds) makes the old runtime free
+    cleanly.
+  - **Later (P1.3–P1.7):** per change kind, an incremental path (lights → light list, sampler
+    and linking masks; materials → handle swap; transforms → top-level rebuild; buffers →
+    prototype rebuild). A dependency map (shape → material → textures, area light → shape,
+    instances → prototype) tells Commit what an edit reaches. A change kind without an
+    incremental path → full rebuild.
+  - `CommitReport` says what was rebuilt and how long it took. Tests and the live stats (L11.1)
+    use it.
+- **Threading:** API calls come from one host thread (Hydra's sync, or the server's command
+  loop).
+  - `Commit()` while a render runs stops it first (`Stop()` is fast: 0.07 s CPU, 0.11 s GPU),
+    updates, and the host calls `Render()` again.
+  - Double-buffered updates (keep rendering the old scene while building the new one) come
+    later, if P0's numbers ask for them.
+- **Memory:** buffers are reference-counted. A runtime object that needs a buffer after Commit
+  (a triangle mesh's vertex data) shares it rather than copying, where pbrt's data layout
+  allows. Otherwise the buffer is copied into the world's arena (P1.1) and released when the
+  description no longer references it.
+
+## 6. HdPunkRay on the API (PERFPLAN P1.2)
+
+- Every `HdPunkRay*::Write(std::ostream &)` (meshes, curves, points, splats, implicits, volumes,
+  lights, camera, materials) becomes `Emit(punkray::Scene &)`. It makes the same calls with the same
+  parameters, plus `SetParams`/`SetTransform` for the dirty bits Hydra reports.
+  `HdPunkRay_WritePlyFile` becomes `CreateBuffer`.
+- **Two transports, one code path.** The delegate talks to a `punkray::Scene` interface:
+  - **Direct:** the real `punkray::Scene`, linked in. Used by render servers (P1.8) and by
+    tests.
+  - **Serialized:** a client stub that encodes each call as a binary record over the existing
+    socket to the `punkray --serve` child. Big buffers go as `memfd` file descriptors passed with
+    `SCM_RIGHTS` (zero-copy, the child maps them). A server stub in the child decodes the
+    records and calls the real API.
+  - The record format is private to Punk Ray (versioned, same build on both sides; the child
+    refuses a version mismatch). No gRPC or flatbuffers needed: the format is just call
+    records.
+- **Text path during the transition.** Keep the text writer until the parity tests (section 8)
+  pass on every test scene, then remove it. `pbrt:exportPath` uses `WriteText()` from then on.
+- **What goes away:** writing scene text and PLY files on every render, patch 63's `WorldKey`
+  text diff, and the temp-file churn. Hydra's dirty bits say what changed.
+
+## 7. Coverage checklist
+
+Each item must be reachable through the API, checked with a test scene. Most are parameters and
+come for free (principle 2). The items that need API structure are in bold.
+
+- Film: depth, prim/instance ids, alpha (patches 2–4); first-hit, diagnostic and light-path
+  AOVs (72–74); sensors and film stock (37, 59, 60); limits and checkpoints (85); OIDN (56).
+- **Motion:** deformation poses (5, 42), N-key transforms (6), transform decomposition with
+  reflections (7), shutter.
+- Lights: USD shaping (8), linking and shadow linking (9, 31), distant angle and emitter
+  behaviour (10), spectral lights and tint (37, 84), IES (delegate side), image illuminants (79),
+  point-light paths (82), **instanced and moving emitters in prototypes (47)**, **area lights
+  with emission textures (46)**.
+- Materials: punkraylayered and its lobes (12, 15, 16, 18, 19, 22, 28, 33, 34, 45), dielectric
+  extras (13, 17, 21, 29, 30), EON and Burley diffuse (20, 33), IR reflectance (38), hair
+  (83), nested dielectric priority (75), subsurface (23, 25).
+- Geometry: **displacement, scalar, vector and procedural (39–42)**; **per-vertex, per-shape
+  and per-instance primvars (43, 44, 48)**; terminator lift (26); thin walls (27); splats (57);
+  curves; implicit and subdiv (delegate side).
+- Volumes: **NanoVDB media with pyro and fire parameters (35)**, `MediumInterface` bindings.
+- Camera: realistic lens files (58), bake cameras (76–78).
+- Textures: point reads and VDB sampling (80, 81), `op:` COP images (delegate side), MaterialX
+  graphs (delegate side, compiled to pbrt textures and materials as today).
+- Options: colour space and ACEScg (36), GPU device and settings (50–55), wavefront parity
+  (49).
+
+## 8. Tests
+
+- **Parity:** a test target `punkray_api_test` (googletest, as pbrt's tests) builds each test
+  scene twice: from its `.pbrt` file through the parser, and through the API (by a small
+  converter from parsed entities to API calls, so every scene in the test set is covered without
+  hand-writing each). Then it compares the images:
+  - CPU volpath and BDPT: bit-identical;
+  - wavefront CPU and GPU: within L4 B's tolerance.
+- **WriteText round trip:** API scene → `WriteText` → parse → render, identical to the API
+  render.
+- **Buffers:** an adopted buffer isn't copied (pointer identity in a debug check); a deleted
+  shape releases its buffers (use counts); RSS flat over 100 create/delete cycles.
+- **Errors:** wrong handle kind, wrong buffer size, unknown type name → `Status` errors, no
+  crash.
+- **Delegate (after P1.2):** section 4's 80 renders through the serialized API, equal to the text
+  path; the Houdini live tests (picks 7/7, live COP edits, camera orbit timings vs patch 63's
+  0.18 s).
+
+## 9. Steps and estimate
+
+| Step | What | Estimate |
+|---|---|---|
+| 1 | `punkrayapi.h/.cpp`: Params, handles, buffers, description store, Commit as full rebuild (CPU, wavefront, GPU), `plymesh` mesh source from buffers, ImageSink with the existing display client | 3–4 days |
+| 2 | Parity test target with the entity-to-API converter; WriteText; `punkray --to-api-trace` (trace, `--replay`) | 2–3 days |
+| 3 | Serialized transport (client and server stubs, memfd buffers), `punkray --serve --api`, record-stream capture (`PUNKRAY_API_CAPTURE`) and replay | 2–3 days |
+| 4 | HdPunkRay emits through the API (both transports); parity on section 4; text writer removed | 3–5 days |
+
+**Total about 2–2.5 weeks** (step 2 grew by a day for the trace tool), matching PERFPLAN P1.0 + P1.2. After step 4, P1.1 (freeable
+worlds) and P1.3 (incremental light edits) start.
+
+## 10. Decisions (Jens, 2026-12-03)
+
+1. **Namespace:** `punkray` (not `pbrt::api`).
+2. **Internal and free to change** until P10 (runtime format) has settled the data layout. No
+   stability promises, no external users. The serialized form (section 6) is versioned and
+   both sides are always the same build.
+3. **Render origin:** fixed at the first camera's position (as patch 63). `SetRenderOrigin()`
+   moves it explicitly, with a full rebuild.
+4. **Debugging tool: yes.** `punkray --to-api-trace scene.pbrt` converts a parsed `.pbrt`
+   file into the API calls that would build it, and can:
+   - print them as a readable trace (one call per line, buffers summarised by type, count
+     and hash);
+   - replay them into a `punkray::Scene` and render (`--replay`);
+   - write the serialized record stream (section 6) to a file, so a delegate session can be
+     captured and replayed offline (`PUNKRAY_API_CAPTURE=<file>` on the delegate side writes
+     the same stream).
+
+   It shares its converter with the parity tests (section 8), so it's built in step 2.
+
+## 11. Progress
+
+(Working sessions: log each step here with commit hashes and test results.)
+
+### Step 1 (2026-12-03): pbrt patch 86
+
+`src/pbrt/punkrayapi.h/.cpp` (namespace `punkray`), `punkrayapi_test.cpp` in `pbrt_test`.
+Commits: pbrt fork `6954e8a` (patch 86); Punk Ray `f51884e` (patches; local, not pushed).
+
+**Done:**
+- `Params` (pbrt types and names; `Texture`, `Materials` and `Buffer` take handles), typed
+  handles (ids never reused, kind checked at run time), `CreateBuffer` (adopts a
+  `shared_ptr`) / `CopyBuffer`, the description store, every `Create*`/`Set*`/`Delete`
+  of section 4, `Status` errors and `LastError()` for the `Create*` calls.
+- `Commit()`: validates the whole description (deleted or wrong-kind references, key counts,
+  instance buffer sizes) and returns errors before building; then a full rebuild (CPU world,
+  or the wavefront integrator on CPU and GPU), or patch 63's rebind when only the active
+  camera, film, sampler or filter changed (`CommitReport` says which). Integrator,
+  accelerator and `SetOption` changes rebuild, as the serve loop does.
+- `plymesh` from buffers; `ParsedParameter::SetBuffer` makes any numeric array parameter
+  readable from a buffer, so `trianglemesh`, curves etc. take buffers too (they copy, as
+  pbrt's layout needs).
+- `Render(ImageSink *)` / `Stop()` / `Wait()`; `DisplayServerSink` wraps the existing
+  display client.
+
+**Choices against the sketch (to agree on):**
+- `XformKeys` owns its keys (vectors, not spans): the description stores them.
+- `CreatePrototype` takes shapes only. Emitters in prototypes are shapes with an area light
+  (patch 47); pbrt has no instanced point/spot lights, so the `lights` argument went.
+- A prototype's shapes keep their transform (prototype from object, as the parser's
+  ObjectBegin keeps the CTM) instead of ignoring it.
+- Keys: 2 → pbrt's `AnimatedTransform` (shapes, instances, cameras, lights, media,
+  textures); more → N-key motion (patch 6), shapes and instances only. A top-level shape with
+  more than two keys becomes a one-shape definition plus an instance.
+- Instances: `punkrayinstanceid` per instance (or one for all); `punkraylinks` is shared by
+  one `CreateInstances` call (hosts group instances by light-link categories);
+  `punkrayinstanceprimvarvalues` per instance or shared.
+- Matrices are pbrt `SquareMatrix<4>` (M p, translation in the last column), turned into
+  `Transform`s as the Transform directive does: the same numbers give the same bits as text.
+- `ImageSink` has no `Tile()` yet: in this step pixels still go over the display
+  connection. The in-process sink comes with the render servers (P1.8).
+- `WriteText()` / `Snapshot()` are not declared yet (step 2 / P10).
+- plymesh buffer parameters: `"point3 P"`, `"integer indices"`, `"integer quadindices"`,
+  `"normal N"`, `"point2 uv"`, `"integer faceIndices"`; deformation poses `"point3
+  punkraymotionP"` (poses 1..N-1, one after another) and optional `"normal
+  punkraymotionN"`, with `"float motiontimes"` as before; per-vertex primvar values `"float
+  punkrayprimvar:<name>"` in place of the file in `"string punkrayprimvars"`.
+
+**Known limits (as planned):** a full rebuild retires the old world without freeing it
+(P1.1); pbrt's `ErrorExit` inside `Create*` (unknown type names, bad PLY) still exits the
+process (P1.8). One `Scene` per process: pbrt's `Options` and the render origin are global.
+
+**For step 2:** the parity converter must give cameras the builder's exact world-from-camera.
+The API inverts nothing for shapes, instances, lights, media and textures, but a camera
+given as world-from-camera has its inverse recomputed: bit-identical when the inverse is
+exact (axis-aligned cameras, as in the step 1 test), maybe not otherwise.
+
+**Tests:**
+- `pbrt_test --test-filter 'PunkRayAPI*'`: buffer-backed parameters, errors (wrong handle
+  kinds, buffer sizes, key counts), buffer adoption (pointer identity) and use counts
+  (released after the build, and when deleted), and parity: a scene with a plymesh (PLY
+  file vs buffers), an emitting sphere, two instances and a dome, rendered from text and
+  through the API, bit-identical on CPU volpath, CPU wavefront and the GPU (HIP, `pbrt_test --gpu`, gfx1151). A
+  moved mesh (x -1 → -0.99) fails it (149 values differ), so the check has teeth. Then a
+  camera move rebinds ("view") and a material edit rebuilds ("world").
+- Text path unchanged: the 80 scenes of `gpu_work/scenes.txt` rendered by a build of the
+  previous fork commit (`f1f1a05`) and this one, 4 spp: 80/80 bit-identical with volpath,
+  80/80 with `--wavefront`, and 80/80 with `punkray-hip --gpu` (HIP, gfx1151; both
+  binaries built the same way, 2026-12-04).
+
+### Step 2 (2026-12-04): pbrt patch 87
+
+`src/pbrt/punkraytrace.h/.cpp` (the converter), `Scene::WriteText`, `punkray --to-api-trace`
+(`--replay`), a recording mode in `BasicScene`, tests in `punkrayapi_test.cpp`.
+Commits: pbrt fork `cb8c62b` (patch 87); Punk Ray `5c2a18e` (patches).
+
+**Done:**
+- **Recording parse:** `BasicScene` gets an optional `PunkRayRecord`. With it set, the
+  `Add*` calls store the entities in order and build nothing; the builder attaches its exact
+  transforms (both CTMs, the transform times, and patch 6's N keys for instances) to each
+  entity. `Option` directives are recorded too. Without a record nothing changes (text path
+  checked bit-identical, below).
+- **Converter** (`RecordFiles`/`RecordString`, `ConvertRecord`): recorded entities → API
+  calls in dependency order (options, settings, media, camera, textures, named materials,
+  lights, prototypes, shapes, animated shapes, instances). Parameters go across in pbrt's
+  lookup order (dictionaries store them reversed, attributes after). Names become handles:
+  textures, named materials (also inside `mix`'s `"materials"`), media, and
+  `punkrayltexture` (new `Params::TextureString`). Anonymous materials are created on first
+  use: each imported file's builder adds a default material that nothing may use.
+  Consecutive instance uses that share a definition, key count and links become one
+  `CreateInstances` call (ids, links, primvars). Empty object definitions are skipped.
+- **Trace:** `punkray --to-api-trace scene.pbrt` prints one call per line (`tex#2 =
+  CreateSpectrumTexture("checkerboard", ...)`), buffers as `CopyBuffer(Matrix4, n, hash
+  <FNV-1a>)`, and call/shape/instance/buffer counts on stderr (not with `--quiet`).
+  `--replay` builds the `punkray::Scene` and renders it with the usual output options
+  (`--outfile`, `--spp`, `--gpu`, `--wavefront`...).
+- **`Scene::WriteText(std::ostream &)`:** the description as `.pbrt` text: color space,
+  options, one `TransformTimes`, the settings, media (options block), the camera with its
+  medium, then textures, named materials, lights, prototypes as `ObjectBegin`, shapes, N-key
+  shapes as one-shape objects, and instance uses (per-instance values as `Attribute
+  "shape"`). Handles are named `tex3`, `mtl5`...; graphics state is reset after the camera
+  (pbrt keeps `MediumInterface` across `WorldBegin`).
+- **API addition:** `XformKeys::objectFromWorld`, optional exact inverses (not needed after
+  all; see below).
+
+**Finding for step 4 (corrected in step 3):** the first version of this log said cameras
+need their exact inverse for bit parity. That was wrong: the mutation behind it
+(`if (false && camera)`) handed the camera its camera-from-world as world-from-camera, a
+wrong camera, not a missing inverse. Dropping only the inverse leaves scenes A and B and all
+80 test scenes bit-identical (step 3). What reaches the image is the camera's forward
+matrix (world-from-camera); see step 3's note for step 4.
+
+**Limits:**
+- A texture name used as both a float and a spectrum texture is an error (the API has one
+  handle namespace).
+- One color space per scene: a scene whose entities use several is an error.
+- `mix` hashes material addresses to choose, so it isn't bit-reproducible even text vs text;
+  the tests define a mix but render other materials.
+- `WriteText` writes the camera as camera-from-world: a rotated camera's world-from-camera
+  comes back recomputed after a round trip (so the round-trip test uses scene B, translated
+  camera).
+- `TransformTimes` is one per scene (pbrt's is global in the options block): all 2-key
+  transforms share the first one's times.
+- Not done: BDPT parity (only volpath and wavefront tested); the record stream is step 3.
+- Found, pre-existing, not fixed: `coateddiffuse` with a 3D `checkerboard` float texture as
+  `roughness` fails pbrt's NaN pdf check in `DielectricBxDF::Sample_f` (text path too).
+
+**Tests:**
+- `pbrt_test --test-filter 'PunkRayAPI*'`: 6/6 on CPU and on the GPU (`build/pbrt-hip`,
+  `--gpu`). New: `ConvertedScenes` renders two scenes from text and through the converter,
+  volpath and wavefront, bit-identical. Scene A: rotated `LookAt` camera, infinite and spot
+  lights, a spectrum and a 3D float checkerboard (rotated, scaled), named and anonymous
+  materials, `ReverseOrientation`, an `Option`. Scene B: a camera medium, a medium interface
+  sphere, a 2-key moving sphere, an object with an emitter, instances with an id and links,
+  2-key and 3-key (N-key) motion; plus the WriteText round trip, identical to the API render.
+  `ConvertErrors`: a float/spectrum name clash. Mutations caught: a wrong camera matrix (745
+  and 1131 values), no shape `MediumInterface` in WriteText (159 and 102).
+- Full CPU `pbrt_test`: 452/452.
+- `--replay` vs text, the 80 scenes of `gpu_work/scenes.txt`, 4 spp: 80/80 bit-identical on
+  CPU volpath, 80/80 on CPU `--wavefront`, 80/80 with `punkray-hip --gpu` (HIP, gfx1151).
+- Text path unchanged: the new build's text renders equal step 1's (0/80 differ, volpath
+  and wavefront).
+
+### Step 3 (2026-12-04): pbrt patch 88
+
+`src/pbrt/punkrayremote.h/.cpp`, `SceneInterface` in `punkrayapi.h`, `punkray --serve
+--api`, `--api-stream`, stream files for `--replay` and `--to-api-trace`, tests in
+`punkrayapi_test.cpp`. Commits: pbrt fork `5c85f6f` (patch 88); Punk Ray `928ea05`
+(patches).
+
+**Done:**
+- **`SceneInterface`:** the calls as an abstract class. `Scene` (in-process) and
+  `RemoteScene` (serialized) derive from it; the converter emits into either. The delegate
+  writes its `Emit` code once (section 6's "two transports, one code path").
+- **Record format** (private, versioned): a stream header (magic `PRAYAPI`,
+  `kApiStreamVersion`, `sizeof(Float)`), then records (`u64` payload bytes, `u32` op, `u32`
+  descriptor count, payload; native byte order). A version or Float-size mismatch is refused
+  with an error.
+- **`RemoteScene`** (client stub): `Connect(socket, SceneOptions)` sends the header and a
+  hello and waits for the server's Scene. Handles are allocated by the client, so `Create*`
+  calls don't wait. An error found by the server in a call without a reply is returned by the
+  next `Commit` (which then builds nothing). `Commit`, `WriteText` and the hello are round
+  trips; the render's sink events come back as replies and reach the host's `ImageSink` on
+  the client's reader thread. `Stop` is a record (the server reads while rendering).
+- **Buffers:** at least `RemoteOptions::fdThreshold` (64 KiB) bytes go as sealed memfds
+  (`SCM_RIGHTS`); the server maps them and adopts the mapping (no copy). Smaller buffers are
+  inline; the server adopts the record's own memory (data 16-byte aligned in the payload).
+  The client copies once into the memfd.
+- **`ServeApi`** (server stub): decodes records into a `Scene`, mapping client ids to handles.
+  `punkray --serve --api` serves on stdin (a socket), with the warm-spare start of `--serve`;
+  pixels go to the Render record's display server, or `--display-server`'s.
+- **Stream files (`.prapi`):** the same records, buffers inline.
+  - `PUNKRAY_API_CAPTURE=<file>` (or `RemoteOptions::capturePath`) makes a `RemoteScene`
+    also write everything it sends.
+  - `punkray --to-api-trace --api-stream <file> scene.pbrt` writes the converter's calls
+    plus a Commit and a Render (with `--replay`, then renders that file).
+  - `punkray --replay <file.prapi>` renders a stream (each Render record to the end).
+  - `punkray --to-api-trace <file.prapi>` prints it (`MakeTraceScene`, a `SceneInterface`
+    that prints each call and passes it on).
+- **Fix (step 2):** the converter's trace hashed buffer *pointers*: `Hash(Matrix4 *, n)`
+  found `pbrt::Hash` (variadic, hashes its arguments) by argument-dependent lookup. Hashes now
+  cover the data and print all 64 bits.
+
+**Correction (step 2's camera finding):** cameras don't need exact inverses; the step 2
+mutation was a wrong camera, not a dropped inverse. Checked: the converter without camera
+inverses, 80 scenes through `--replay`, 80/80 bit-identical (CPU volpath). What does reach the
+image is the forward matrix: the WriteText round trip of scene A's rotated camera (written as
+camera-from-world, recomputed by the parser) differs in 697 values.
+
+**For step 4:** the text path's camera is `Transform` of the delegate's `view * flip`
+(camera-from-world, printed), inverted by the parser. For bit parity with it, the delegate
+must hand the API that same inversion's result. Simplest: let `CreateCamera` take
+camera-from-world keys (`objectFromWorld` only) and invert as the parser does. Otherwise
+expect small camera differences between the two paths (not an error, but parity tests
+would need a tolerance for cameras).
+
+**Limits:**
+- The delegate doesn't link pbrt. `RemoteScene` and `Params` are in libpbrt and use pbrt's
+  vector types, so step 4 must build them into the delegate: split `Params` and the record
+  code out of `punkrayapi.cpp` into a small library that needs only pbrt's headers.
+- `CreateBuffer` copies once into the memfd. Zero copy would need the host to write into
+  memory the API allocates (`AllocateBuffer`); not needed until profiles say so.
+- `Create*` on a `RemoteScene` never returns a null handle for a server-side error (it
+  doesn't know yet); `LastError()` covers only the connection.
+- pbrt's `ErrorExit` inside a server call still ends the server; the client sees "the server
+  closed the connection" (P1.8).
+- Replaying a captured interactive session renders every Render record to the end (renders
+  a live session stopped are replayed in full).
+
+**Tests:**
+- `pbrt_test --test-filter 'PunkRayAPI*'`: 8/8 on CPU and on the GPU (`build/pbrt-hip`,
+  `--gpu`). New:
+  - `RemoteScenes`: scenes A and B converted into a `RemoteScene` over a socket pair, served
+    by `ServeApi` in a thread. Bit-identical to the text render on volpath and wavefront,
+    with every buffer as a memfd and with all inline. The sink hears Begin and End;
+    `WriteText` answers. The capture file replays to the same image.
+  - `RemoteErrors`: a bad handle comes back from `Commit`; Render before a good Commit ends
+    with an error at the sink; streams with another version, cut inside a record, or not a
+    stream at all are refused; a server that can't create the Scene fails `Connect`.
+- Full CPU `pbrt_test`: 454/454.
+- The 80 scenes of `gpu_work/scenes.txt`, 4 spp, text vs `--to-api-trace --api-stream
+  <file> --replay` (convert, write the stream, replay the file): 80/80 bit-identical on
+  CPU volpath, 80/80 on CPU `--wavefront`, 80/80 with `punkray-hip --gpu` (all exit 0; the 80 streams are 1.3 MB).
+- `punkray --serve --api` as a process, fed scene B's stream from a Python socket client:
+  hello, commit, render events, clean exit at EOF, image bit-identical to the text render.
+
+### Step 4 plan (2026-12-04)
+
+Step 4 is big, so it goes in three parts, each committed on its own:
+
+- **4a (pbrt patch 89): a client library without pbrt.** The delegate doesn't link pbrt, so
+  the API's host side moves into `punkrayclient.h/.cpp`: the calls (`SceneInterface`),
+  `Params`, handles, value types and `RemoteScene`, needing only the C++ standard library
+  and POSIX. Also: cameras as camera-from-world keys, and `Params::Parse` for the
+  parameter lists the delegate already builds as text.
+- **4b: the delegate emits through the API**, behind a switch (`PUNKRAY_SCENE_API=1`), with
+  the text writer still the default. Each prim's `Write` gets an `Emit` that makes the same
+  calls with the same numbers: parameter text the delegate builds today is read by
+  `Params::Parse` (the parser's number reading, so the bits match), PLY files become
+  buffers, and handles are kept per prim so an unchanged prim isn't sent again. The session
+  runs `punkray --serve --api`.
+- **4c: parity, then the switch.** Section 4's 80 renders, text path vs API path,
+  bit-identical; the Houdini live tests. Then the API path becomes the default and the text
+  writer goes (`pbrt:exportPath` uses `WriteText`). Removing the text writer is Jens's call.
+
+### Step 4a (2026-12-04): pbrt patch 89
+
+`src/pbrt/punkrayclient.h/.cpp` (new), `punkrayrecord.h` (new, private), `punkrayapi.h/.cpp`,
+`punkrayremote.h/.cpp`, `punkraytrace.h/.cpp`, CMake target `punkray_client`, tests in
+`punkrayapi_test.cpp`. Commits: pbrt fork `0f35c43` (patch 89); Punk Ray: the commit with this entry (patches).
+
+**Done:**
+- **The split.** `punkrayclient.h` holds what a host needs: `SceneInterface`, `Params`,
+  handles, `XformKeys`, `ShapeBinding`, `SceneOptions`, `ImageSink`, `RemoteScene`,
+  `MakeTraceScene`. Its value types (`Point3f`, `Normal3f`, `RGB`, `Matrix4`, `Span`, ...)
+  have pbrt's layouts but no pbrt code; `punkrayapi.h` adds the in-process `Scene` and
+  converters (`ToPbrt`, `FromPbrt`, `ApiSpan`). The record code shared by client and server
+  is in the private `punkrayrecord.h`; `punkrayremote.h` keeps only the server (`ServeApi`).
+  The CMake target `punkray_client` builds `punkrayclient.cpp` without pbrt's definitions or
+  libraries, so a stray pbrt dependency breaks the build. Checked as well by compiling it in
+  a directory holding only its two headers: no warnings with `-Wall -Wextra`, no pbrt symbols.
+- **Cameras as camera-from-world** (`XformKeys::FromObjectFromWorld`). The Scene inverts such
+  keys as the parser inverts a `Transform [...]` CTM, so a host passing the numbers it would
+  have printed gets the parser's camera to the bit. The two inversion orders really differ:
+  for a LookAt camera printed with `%.9g`, `Transpose(Inverse(C^T))` and `Inverse(C)` differ in
+  all nine rotation elements.
+- **`Params::Parse`** reads a .pbrt parameter list as the parser does: quoted strings with
+  escapes, `[...]` lists, comments, quoted "true" kept as a string. Numbers are read as
+  `parseFloat` reads them: integers through a `long`; other numbers correctly rounded straight to
+  Float (double-conversion's `StringToFloat`, here `std::from_chars`), never through double.
+  Texture names resolve through a callback. `ParseFloats` does the same for a bare list (a
+  `Transform`). Also new: `Params::Remove`, `GetString`.
+- The converter still passes cameras as an exact pair (world-from-camera and its inverse):
+  a LookAt or Rotate CTM carries an analytic inverse that inverting its matrix wouldn't give.
+- Trace floats print as the shortest text that reads back (`TraceFloat`; was pbrt's `%f`,
+  the same digits).
+
+**Finding:** images often can't show ulp-level camera differences. Patching the inversion to
+`Inverse(C)` left the test image (sphere, ground, dome, sun or point light) bit-identical; even
+moving one rotation element by 3e-5 changed nothing (pbrt re-projects sphere hits; flat lit
+regions are constant). So the new test compares the camera's transforms themselves
+(`Scene::CameraTransformString`). With that check, the mutation fails. Not
+`CameraTransform::ToString`: `AnimatedTransform` leaves `hasRotation` uninitialized for static
+transforms, which made the GPU run "differ".
+
+**Tests:**
+- `pbrt_test --test-filter 'PunkRayAPI*'`: 10/10 on CPU and on the GPU (`build/pbrt-hip`,
+  `--gpu`). New:
+  - `HostText`: a scene as a host writes it (`Transform [...]` camera printed with `%.9g`,
+    parameter lists as text, comments) against the same numbers through `Params::Parse`,
+    `ParseFloats` and camera-from-world keys. The camera transform equals the parser's, the
+    image is bit-identical, and the WriteText round trip renders the same.
+  - `ParamsParse`: strings, escapes, quoted bools, integers, floats at the edges of the
+    range, textures through the callback; malformed lists fail and leave `Params` unchanged.
+- Full CPU `pbrt_test`: 456/456.
+- The 80 scenes, text vs `--to-api-trace --api-stream <file> --replay`: 80/80
+  bit-identical on CPU volpath, CPU `--wavefront` and `punkray-hip --gpu` (all exit 0).
