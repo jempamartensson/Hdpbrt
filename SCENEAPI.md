@@ -1450,3 +1450,28 @@ Sync. The real cost is pbrt's BVH over the splats (open).
 same buffers is one call. Not resetting the hash on `UpdateBuffer` fails `ChunkBuffers`. The
 splats example renders pixel-identical with and without buffers, writing no `.bin`.
 `pbrt_test` 471/471 CPU, 472/472 GPU; ASan `PunkRayAPI*` 25/25; Typhoon at baseline.
+
+### Step 19 (2026-12-05): the SAH BVH build scales with threads, pbrt patch 111
+
+pbrt: `cpu/aggregates.cpp`, `cpu/aggregates.h`. Commits: pbrt fork `aedaac9` (patch 111);
+Punk Ray: the commit with this entry.
+
+**Measured first:** after step 18 the CPU BVH build was the main cost of big world builds
+(1M splats 0.18 s, shaderballs' 2.9M primitives 0.42 s). pbrt's HLBVH builds 3-9x faster but
+renders the hair example 8-13% slower at 64 spp; Jens chose a faster SAH build instead. The
+build took 0.41 s on 1 thread and 0.15 s on 32: it stopped scaling past ~4 threads because
+every node took a shared lock in `ThreadLocal::Get` and bumped two shared atomics.
+
+**Done:** the allocator is passed down (a thread's own where subtrees go parallel), nodes are
+counted per subtree and a leaf's primitives go at its range's offset (deterministic order).
+Subtrees go parallel from 16k primitives (was 128k; 4k and 1k were no faster) and primitive
+bounds are computed in parallel. Tried and dropped: per-node bounds, binning and
+partitioning in parallel chunks (slower once the contention was gone).
+
+**Result:** the same trees, renders bit-identical. Top-level build: 1M splats 0.18 -> 0.075 s,
+shaderballs 0.42 -> 0.155 s. In the delegate (1M splats): pbrt world 0.37-0.39 -> 0.275 s, a
+first move 0.33 -> 0.21 s. Open: `flattenBVH` is serial (0.05 s on shaderballs), and so is the
+first split over all primitives.
+
+**Tests:** `pbrt_test` 471/471 CPU, 472/472 GPU; ASan `PunkRayAPI*`, BVH and aggregate tests
+30/30; Typhoon at baseline.
