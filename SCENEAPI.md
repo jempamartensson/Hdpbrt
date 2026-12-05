@@ -836,6 +836,44 @@ Punk Ray: the commit with this entry.
   1.32-1.99 s with a new process; final image bit-identical.
 - `pbrt_test`: 461/461 on CPU, 462/462 on GPU.
 
-**Next:** P1.1's GPU part (separate capture sets in `CUDATrackedMemoryResource`, L2 arena
-reset, HIPRT geometry destroy, GPU texture arrays), then per-prim `Emit` with dirty bits and
-PLYs as buffers.
+**Next:** P1.1's GPU part (step 5b), then per-prim `Emit` with dirty bits and PLYs as buffers.
+
+### Step 5b (2026-12-05): freeable GPU worlds (PERFPLAN P1.1, GPU part), pbrt patch 93
+
+Delegate: `hdPunkRay/session.cpp`. pbrt: `gpu/memory.*`, `gpu/hiprt.cpp`, `gpu/backend.h`,
+`textures.cpp`, `lights.cpp`, `pbrt.cpp`, `shapes.cpp`, `wavefront/wavefront.*`,
+`punkrayapi.cpp`, `cmd/pbrt.cpp`, `cmd/pbrt_test.cpp`, tests in `punkrayapi_test.cpp`.
+Commits: pbrt fork `0590614` (patch 93); Punk Ray: the commit with this entry.
+
+**Done:**
+- **Capture sets.** `CUDATrackedMemoryResource` had one capture, used by the view rebind.
+  Each allocation now records the set it was made in; `BeginCapture` returns a set id and
+  `FreeCaptured(id)` frees that set's live allocations only. A world's set stays open while
+  the world lives (its renders' allocations are the world's too); a view rebind's set nests
+  inside it and is freed first.
+- **Process memory** (`CUDATrackedMemoryResource::ProcessResource`): tracked memory in no set
+  and outside the arena. GPU runs build their startup data (color encodings, spectra, the
+  mesh lists) with a monotonic buffer over it: its later chunks, taken when the mesh lists
+  grow during a world, outlive that world. The light spectrum cache uses it too. The first
+  GPU run in one process crashed in `LightBase::LookupSpectrum` without it.
+- **L2 arena** (`--gpu-memory device`): `ArenaMark` before a world, `ArenaReset` back to it
+  (unfrozen) when the world is freed.
+- **HIPRT** geometries and function tables, and **hardware texture** objects and mip arrays
+  (`PUNKRAY_GPU_TEXTURES=hardware`), are destroyed with the world (world-cache registry).
+- **Delegate:** GPU world changes go to the running pbrt too.
+
+**Tests:**
+- `PunkRayAPI.FreedWorlds` runs on the GPU: over 50 rebuilds the tracked GPU memory stays at
+  69.9 MB and the driver's device memory (`hipMemGetInfo`) at 218.6 MB, with managed, device
+  and host memory and with hardware textures. With the HIPRT destroy disabled the device
+  memory grows 40 MB per world and the test fails. (Under ASan the RSS bound is skipped: its
+  quarantine holds freed memory.)
+- The 74 scenes as API streams in one GPU process: 74/74 bit-identical to separate GPU text
+  renders, with managed and with device memory. With hardware textures all 74 match each
+  scene's own process.
+- Delegate, 6 light edits on the GPU: 0.97-1.14 s per edit in place vs 1.44-2.05 s with a new
+  process; 2 pbrt processes instead of 8; final image bit-identical.
+- `pbrt_test`: 461/461 on CPU, 462/462 on GPU; `camera_moves.py` passes (cpu, cpu-wf, gpu);
+  the CPU's 74 scenes in one process still identical (volpath, wavefront).
+
+**Next:** per-prim `Emit` with dirty bits, and PLYs as buffers.

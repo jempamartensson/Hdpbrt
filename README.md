@@ -119,7 +119,7 @@ kernels, default `~/.cache/punkray/hiprt`), `PUNKRAY_HIPRT=0` (GPU traversal wit
 camera moves), `PUNKRAY_WARM_SPARE=0` (GPU: don't keep a second pbrt started and waiting),
 `PUNKRAY_SCENE_API=0` (write each render's scene as a .pbrt file for pbrt to read instead of
 sending it through the scene API; also what `PUNKRAY_PERSISTENT=0` does),
-`PUNKRAY_WORLD_IN_PLACE=0` (CPU: start a new pbrt when the scene changes, instead of
+`PUNKRAY_WORLD_IN_PLACE=0` (start a new pbrt when the scene changes, instead of
 rebuilding it in the running one).
 
 ## Supported

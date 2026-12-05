@@ -924,12 +924,10 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
 
     const bool keep = _active.pid > 0 && _api->text->CanUpdate(sceneText);
     // PERFPLAN P1.1: a changed world goes to the running process, which frees
-    // the old one (CPU worlds; GPU worlds can't be freed yet, so a GPU change
-    // takes a new process, the warm spare). Not after a failed render, and
-    // not with PUNKRAY_WORLD_IN_PLACE=0.
-    const bool gpu = std::find(extraArgs.begin(), extraArgs.end(), "--gpu") != extraArgs.end();
+    // the old one (CPU and GPU). Not after a failed render, and not with
+    // PUNKRAY_WORLD_IN_PLACE=0 (a new process: the warm spare on the GPU).
     const char *inPlaceEnv = getenv("PUNKRAY_WORLD_IN_PLACE");
-    const bool inPlace = !keep && _active.pid > 0 && !gpu && !_failed.load() &&
+    const bool inPlace = !keep && _active.pid > 0 && !_failed.load() &&
                          !(inPlaceEnv && std::string(inPlaceEnv) == "0");
     punkray::Status st;
     if (keep) {
