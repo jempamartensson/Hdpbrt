@@ -1058,3 +1058,55 @@ commit with this entry.
 
 **Next:** per-prim Emit and PLYs as buffers (geometry edits).
 
+### Step 9 (2026-12-05): shape edits keep CPU worlds (PERFPLAN P1.5), pbrt patch 100
+
+pbrt: `scene.*`, `punkrayapi.cpp`, `cpu/render.*`, `util/memory.*`, `gpu/memory.h`,
+`util/buffercache.h`, the world caches' files (`textures.cpp`, `bxdfs.cpp`,
+`util/punkraypoints.cpp`, `util/punkraygraph.cpp`), tests in `punkrayapi_test.cpp`. Commits:
+pbrt fork `33d0a51` (patch 100); Punk Ray: the commit with this entry.
+
+Measured first (Jens chose this before per-prim Emit): a shader-ball transform edit took 0.8 s,
+the delegate's part 2 ms. pbrt rebuilt one BVH over all 2.9M triangles (0.47 s) and every shape
+(0.12 s). The delegate already writes meshes in object space with a `Transform`, so a move
+changes only the transform. Per-prim Emit wouldn't have changed the 0.8 s.
+
+**Done:**
+- **A BVH per shape.** CPU worlds built through the API (`bvh` accelerator) give each
+  top-level static shape its own BVH (or its one primitive) under a top-level BVH over those
+  roots, the animated shapes and the instances. The triangles stay in render space, so hits are
+  the same as with one BVH: 75/75 scenes bit-identical to the text path (which keeps one BVH).
+  Render time over the 80 test scenes: +1% in all (subsurface scenes about +9%, displacement
+  +4%).
+- **Shape edits.** A static top-level shape without area lights and with a `punkrayprimid`
+  (a dielectric nesting id comes from it) leaves the world description whole: its type,
+  parameters, binding and transform. When only such shapes changed (with lights, materials and
+  textures), each is made again from its entity alone, in parallel, and the top level is rebuilt.
+  A PLY rewritten in place counts (its file stamp). The report says `shapes`.
+- **Still rebuilds:** an emissive shape's transform, animated or instanced shapes, a shape more
+  or fewer, a shape without a prim id, and wavefront and GPU worlds (next).
+- **Memory.** The shapes made together share memory of their own, freed when all of them have
+  been made again; the top level likewise. `GPUVisibleNew`'s per-thread buffers start over at
+  each such memory (`PunkRayAllocatorEpoch`), so a freed block's address coming back can't
+  reuse a stale buffer.
+- **World caches (bug found by ASan, also in steps 6-8).** While anything is made again in
+  memory of its own, the world caches neither give nor take (`PunkRayOwnMemory`): vertex
+  buffers, point clouds, VDB points, volume samples, ptex, measured BRDFs, graph images. A
+  remade mesh's buffers went into the buffer cache and were freed with that memory; the 8th
+  move in a row of the same object crashed pbrt. A texture or material whose file changed could
+  meet the same.
+
+**Tests:**
+- `LightsOnlyCommit`: the transform and PLY edits now keep the world on CPU volpath; new edits:
+  a transform, a parameter, a shape and a light, a displaced mesh's transform, two shapes, an
+  emitter's transform and a shape more (both rebuild), and after a rebuild.
+- `ShapeEdits` (new): 25 edits in a row of three 12.8k-triangle meshes; the last image equals a
+  cold build's.
+- Both bit-identical to cold builds on CPU volpath (and rebuilding on wavefront), clean under ASan.
+- `TextScene`'s rebuild edit adds a shape.
+- `pbrt_test` 465/465 CPU, 466/466 GPU; ASan `PunkRayAPI*` 19/19.
+- Delegate, shaderballs gold ball moved at 1 spp on the CPU: 0.8 s -> 0.27 s per edit (pbrt
+  commit 0.07 s). pbrt's RSS flat over 100 moves (789 -> 791 MiB from move 20 to 100).
+
+**Next:** the same on wavefront and GPU worlds (a HIPRT geometry per shape); then deformation
+timings and emissive shapes' transforms.
+

@@ -1,9 +1,9 @@
 From fac478ab5b74573641c67765d8ffc39fe159364c Mon Sep 17 00:00:00 2001
 From: jempa <jempamartensson@gmail.com>
 Date: Sun, 22 Nov 2026 20:28:35 +0100
-Subject: [PATCH 10/99] USD light behavior: distant light angular size, emitter
- camera visibility, image tint, emitting interface shapes, shaping frame (for
- hdPbrt)
+Subject: [PATCH 010/100] USD light behavior: distant light angular size,
+ emitter camera visibility, image tint, emitting interface shapes, shaping
+ frame (for hdPbrt)
 
 - DistantLight "float hdpbrtangle" (angular diameter): radiance L inside a cone, sampled
   uniformly; such a light is an infinite light that escaping rays hit. Camera rays do not

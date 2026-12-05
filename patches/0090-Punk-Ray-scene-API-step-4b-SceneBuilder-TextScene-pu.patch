@@ -1,8 +1,8 @@
 From 3693689e0beb1b7dad696b6db25954c07da53ac4 Mon Sep 17 00:00:00 2001
 From: jempa <jempamartensson@gmail.com>
 Date: Fri, 4 Dec 2026 18:34:42 +0100
-Subject: [PATCH 90/99] Punk Ray: scene API, step 4b (SceneBuilder, TextScene,
- punkray-textclient)
+Subject: [PATCH 090/100] Punk Ray: scene API, step 4b (SceneBuilder,
+ TextScene, punkray-textclient)
 
 SceneBuilder (punkraybuilder.h/.cpp, part of the pbrt-free punkray_client
 library) keeps pbrt's graphics state on the host side and turns .pbrt
