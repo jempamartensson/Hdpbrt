@@ -1143,5 +1143,37 @@ fork `32d570c` (patch 101); Punk Ray: the commit with this entry.
 - Delegate, shaderballs gold ball moved at 1 spp on the GPU: 1.64-3.0 s -> 0.44-0.6 s per
   edit (the first edit, which switches to per-shape HIPRT, 0.62 s). CPU unchanged at 0.27 s.
 
-**Next:** emissive shapes' transforms and deformation timings.
+**Next:** emissive shapes' transforms and deformation timings. (Emitters: step 11.)
+
+### Step 11 (2026-12-05): emitters' shape edits keep the world (PERFPLAN P1.5), pbrt patch 102
+
+pbrt: `scene.*`, `cpu/render.*`, `punkrayapi.cpp`, tests in `punkrayapi_test.cpp`. Commits: pbrt
+fork `42c02ae` (patch 102); Punk Ray: the commit with this entry.
+
+**Done:**
+- **Emitters made again alone.** A shape with a diffuse area light (without an image) is now
+  made again in place too. Its new primitives point at its existing lights; lights made on the
+  new shapes (as `CreateLights` makes them: alpha, media, emission texture) are moved into the
+  old ones once every changed shape has been made, so the light handles stay (lights list,
+  light sampler, primitives). The light's parameters still go to the area-light part of the
+  description, so a move and a radiance change in one commit both stay in place.
+- **Fallback.** When an emitter's number of lights changes (a triangle more), `ShapesBuild`
+  declines before changing anything and the world is built again.
+- **No prim id needed** unless the shape can nest (a dielectric priority, or a `dielectric`
+  material): only those take a nesting id, which comes from a counter without a prim id. UsdLux
+  light shapes have no prim id, so a rect light move used to rebuild.
+- **Still rebuilds:** an emitter with an emission image, animated or instanced shapes, a shape
+  more or fewer, and the device-memory arena.
+
+**Tests:**
+- `LightsOnlyCommit`: an emissive sphere's transform (now `shapes`), its transform with its
+  radiance, an interface rect light's transform without a prim id, and a triangle more on that
+  light (rebuilds); bit-identical to cold builds on CPU volpath, CPU wavefront and GPU.
+  Not moving the new lights into the old ones on purpose makes the three edits fail.
+- `FreedWorlds` adds a shape on every other build, so each build still rebuilds.
+- `pbrt_test` 465/465 CPU, 466/466 GPU; ASan `PunkRayAPI*` 19/19.
+- Delegate, shaderballs key rect light moved at 1 spp: CPU 0.18 s, GPU 0.36-0.54 s per edit
+  (before, a full rebuild: about 0.8 s and 1.6-3 s, as the gold ball's move).
+
+**Next:** deformation timings (points edits rewrite the PLY in place).
 
