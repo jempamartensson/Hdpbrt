@@ -5,6 +5,7 @@
 // half, as UsdVol authors them) go to a binary file in the render's temp
 // directory; pbrt treats splats as semi-transparent emitters (shapes.h).
 #include "hdPunkRay.h"
+#include "env.h"
 #include "pxr/base/gf/quatf.h"
 #include "pxr/base/gf/quath.h"
 #include "pxr/base/vt/array.h"
@@ -82,7 +83,7 @@ HdPunkRayParticleField::HdPunkRayParticleField(SdfPath const &id, HdPunkRayRende
 {
 }
 
-HdPunkRayParticleField::~HdPunkRayParticleField() = default;
+HdPunkRayParticleField::~HdPunkRayParticleField() { _ForgetFile(); }
 
 void HdPunkRayParticleField::Finalize(HdRenderParam *renderParam)
 {
@@ -137,7 +138,8 @@ void HdPunkRayParticleField::_SyncSplats(HdSceneDelegate *sd)
     std::vector<float> pos, quat, scl, opa, sh;
     if (!_Vec3(sd->Get(id, _tokens->positions), &pos) || pos.empty()) {
         std::lock_guard<std::mutex> lock(_mutex);
-        _file.clear();
+        _ForgetFile();
+        _splats = _Splats();
         _count = 0;
         return;
     }
@@ -175,35 +177,76 @@ void HdPunkRayParticleField::_SyncSplats(HdSceneDelegate *sd)
         sh.assign(3 * n, 0.f);
     }
 
+    auto keep = [](std::vector<float> &v) {
+        return std::make_shared<const std::vector<float>>(std::move(v));
+    };
+    std::lock_guard<std::mutex> lock(_mutex);
+    _ForgetFile();
+    _splats.pos = keep(pos);
+    _splats.quat = keep(quat);
+    _splats.scl = keep(scl);
+    _splats.opa = keep(opa);
+    _splats.sh = keep(sh);
+    _splats.degree = degree;
+    _count = n;
+}
+
+void HdPunkRayParticleField::_ForgetFile() const
+{
+    if (!_file.empty() && !HdPunkRay_HasEnv("KEEP_TMP"))
+        unlink(_file.c_str());
+    _file.clear();
+}
+
+std::string HdPunkRayParticleField::_File() const
+{
+    if (!_file.empty() || !_splats.pos)
+        return _file;
     const std::string path = _delegate->NewTempPath("splats", ".bin");
     FILE *f = fopen(path.c_str(), "wb");
     if (!f) {
         PUNKRAY_WARN("hdPunkRay: can't write %s", path.c_str());
-        return;
+        return "";
     }
-    const uint32_t header[3] = {1u, uint32_t(n), uint32_t(degree)};
+    const uint32_t header[3] = {1u, uint32_t(_count), uint32_t(_splats.degree)};
     bool ok = fwrite("HDPBRTGS", 1, 8, f) == 8 && fwrite(header, 4, 3, f) == 3;
-    for (const std::vector<float> *a : {&pos, &quat, &scl, &opa, &sh})
-        ok = ok && fwrite(a->data(), sizeof(float), a->size(), f) == a->size();
+    for (const auto *a : {&_splats.pos, &_splats.quat, &_splats.scl, &_splats.opa, &_splats.sh})
+        ok = ok && fwrite((*a)->data(), sizeof(float), (*a)->size(), f) == (*a)->size();
     ok = (fclose(f) == 0) && ok;
     if (!ok) {
         PUNKRAY_WARN("hdPunkRay: writing %s failed", path.c_str());
-        return;
+        unlink(path.c_str());
+        return "";
     }
-    std::lock_guard<std::mutex> lock(_mutex);
     _file = path;
-    _count = n;
+    return _file;
 }
 
 std::string HdPunkRayParticleField::_Shapes(std::string const &extra) const
 {
-    if (_file.empty())
+    if (!_splats.pos)
         return {};
     const float scale =
         _delegate->GetSetting<float>(HdPunkRaySettingsTokens->splatIntensity, 1.f);
-    char buf[64];
+    char buf[96];
     snprintf(buf, sizeof(buf), " \"float scale\" %.9g", scale);
-    return "Shape \"punkraygaussians\" \"string filename\" " + HdPunkRay_Quote(_file) + buf +
+    if (_Buffers()) {
+        using B = punkray::SessionBuffer;
+        auto add = [&](const char *param, const std::shared_ptr<const std::vector<float>> &v) {
+            return _Buffer(param, param, B::Float, v->size(),
+                           std::shared_ptr<const void>(v, v->data()));
+        };
+        char deg[48];
+        snprintf(deg, sizeof(deg), " \"integer shdegree\" %d", _splats.degree);
+        return "Shape \"punkraygaussians\"" + add("positions", _splats.pos) +
+               add("orientations", _splats.quat) + add("scales", _splats.scl) +
+               add("opacities", _splats.opa) + add("shcoefficients", _splats.sh) + deg + buf +
+               extra + "\n";
+    }
+    const std::string file = _File();
+    if (file.empty())
+        return {};
+    return "Shape \"punkraygaussians\" \"string filename\" " + HdPunkRay_Quote(file) + buf +
            extra + "\n";
 }
 

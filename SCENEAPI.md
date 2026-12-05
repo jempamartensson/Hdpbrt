@@ -1420,3 +1420,33 @@ unchanged (the film is in managed memory).
 
 **Tests:** `pbrt_test` 470/470 CPU, 471/471 GPU; ASan `PunkRayAPI*` and film tests 26/26;
 Typhoon at baseline.
+
+### Step 18 (2026-12-05): splats as buffers; big buffers hashed and compared once, pbrt patch 110
+
+pbrt: `shapes.cpp` (`punkraygaussians` from parameters), `punkrayapi.cpp` (`BufferHash`),
+`punkraybuilder.cpp`, test `ChunkSplats`. Delegate: `splats.cpp`, `hdPunkRay.h`. Commits: pbrt
+fork `9050c6a` (patch 110); Punk Ray: the commit with this entry.
+
+**Measured first** (1M splats, SH degree 3, 236 MB of data; CPU): first render call 0.28 s,
+pbrt's world 0.34-0.38 s, most of it the BVH over a million primitives; the first move
+remade the cloud (0.33 s; later moves are promoted instances, 2 ms).
+
+**Done:**
+- `punkraygaussians` without a file reads `"float positions"`, `"orientations"` (x y z w),
+  `"scales"`, `"opacities"`, `"shcoefficients"` and `"integer shdegree"`. The delegate keeps
+  the splats in memory, sends them as buffers on the chunked path and writes the `.bin` only
+  for the text form.
+- **A buffer's describe hash is kept** until `UpdateBuffer`, and **ChunkScene doesn't
+  memcmp a kept buffer against the same data**: edits to objects with big buffers no longer
+  read all their bytes. 1M-splat cloud moved: describe 53 ms → 0.1 ms per edit (53 ms once,
+  at the first commit).
+
+**Result:** splats as buffers are **time-neutral** (first render 0.28-0.30 s, world 0.37-0.39 s
+either way: reading 236 MB from the page cache is cheap next to the BVH, and buffers add their
+own copies and the one-time hash). Kept because it removes a 236 MB write to disk per splat
+Sync. The real cost is pbrt's BVH over the splats (open).
+
+**Tests:** `ChunkSplats` (CPU, GPU): bit-identical to the cloud from a file, a move with the
+same buffers is one call. Not resetting the hash on `UpdateBuffer` fails `ChunkBuffers`. The
+splats example renders pixel-identical with and without buffers, writing no `.bin`.
+`pbrt_test` 471/471 CPU, 472/472 GPU; ASan `PunkRayAPI*` 25/25; Typhoon at baseline.

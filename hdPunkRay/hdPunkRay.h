@@ -735,7 +735,17 @@ protected:
 
 private:
     void _SyncSplats(HdSceneDelegate *sd);
-    std::string _file;  // binary splat file (pbrt shapes.cpp has the format)
+    // The splats (SCENEAPI step 18: sent as buffers on the chunked path) and
+    // their binary file (pbrt shapes.cpp has the format), written when the
+    // text form needs it (_File; _mutex held).
+    struct _Splats {
+        std::shared_ptr<const std::vector<float>> pos, quat, scl, opa, sh;  // quat: x y z w
+        int degree = 0;
+    };
+    _Splats _splats;
+    mutable std::string _file;
+    std::string _File() const;
+    void _ForgetFile() const;
     size_t _count = 0;
 };
 
