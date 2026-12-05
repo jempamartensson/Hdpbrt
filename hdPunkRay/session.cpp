@@ -36,6 +36,26 @@ static double _Now()
     return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+static std::atomic<double> timingStart{0};
+
+bool TimingOn()
+{
+    static const bool on = getenv("PUNKRAY_TIMING") && std::string(getenv("PUNKRAY_TIMING")) == "1";
+    return on;
+}
+
+void TimingMark()
+{
+    timingStart = _Now();
+}
+
+void TimingNote(const std::string &what)
+{
+    if (TimingOn())
+        fprintf(stderr, "punkray timing: %6.3f s  %s\n", _Now() - timingStart.load(),
+                what.c_str());
+}
+
 // SCENEAPI.md step 4b: the scene API connection (StartApi, below).
 #ifdef PUNKRAY_SCENE_API
 
@@ -714,8 +734,10 @@ void PbrtSession::_HandleMessage(const std::vector<uint8_t> &msg)
         return;
     if ((size_t)(end - p) < size_t(w) * h * sizeof(float))
         return;
-    if (_firstPixel.load() < 0)
+    if (_firstPixel.load() < 0) {
         _firstPixel = ElapsedSeconds();
+        TimingNote("first pixels");
+    }
     std::lock_guard<std::mutex> lock(_imageMutex);
     if (x < 0 || y < 0 || x + w > _width || y + h > _height)
         return;
@@ -847,6 +869,7 @@ void PbrtSession::_ServerLoop()
             }
         }
         if (const int end = _apiEnd.exchange(0)) {
+            TimingNote(end == 1 ? "render done" : "render ended");
             // pbrt closed the display before the end came: its last pixels.
             readDisplay(true);
             const bool wasFinished = _finished.load();  // (stopped or killed: no failure)
@@ -935,10 +958,12 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         _logFile = _active.log;
         if (!(st = _api->text->Update(sceneText)))
             return fail(st.message);
+        TimingNote("sent (view)");
     } else if (inPlace) {
         _logFile = _active.log;
         if (!(st = _api->text->Replace(sceneText)))
             return fail(st.message);
+        TimingNote("sent (world, in place)");
     } else {
         if (_active.pid > 0)
             _Kill(&_active);
@@ -980,6 +1005,7 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         _api = std::move(api);
         if (!(st = _api->text->Update(sceneText)))
             return fail(st.message);
+        TimingNote("sent (new process)");
         std::lock_guard<std::mutex> sl(_statsMutex);
         _memCurrent = _memPeak = 0;  // a new process
     }
@@ -994,7 +1020,12 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         a->worker.join();  // the last render's (Render returns at once)
     a->stopRequested = false;
     a->worker = std::thread([this, a]() {
-        punkray::Status s = a->scene->Commit();
+        punkray::SceneInterface::CommitReport report;
+        punkray::Status s = a->scene->Commit(&report);
+        if (TimingOn())
+            TimingNote(std::string("committed (pbrt: ") +
+                       (report.fullRebuild ? "world" : "view") + " " +
+                       std::to_string(report.seconds).substr(0, 5) + " s)");
         if (s) {
             std::lock_guard<std::mutex> lock(a->renderMutex);
             if (a->stopRequested) {

@@ -877,3 +877,46 @@ Commits: pbrt fork `0590614` (patch 93); Punk Ray: the commit with this entry.
   the CPU's 74 scenes in one process still identical (volpath, wavefront).
 
 **Next:** per-prim `Emit` with dirty bits, and PLYs as buffers.
+
+### Step 5c (2026-12-05): image textures kept across worlds (P1.1's last item), pbrt patch 94
+
+Measured first (`PUNKRAY_TIMING=1`, light edits on
+`typhoon-test-suite/materials/standard_surface/textured.usda`, 1 spp): of a 1.1 s edit the
+delegate's text and send took ~1 ms and pbrt's world ~1.0 s, 0.81 s of it the image textures
+(EXR read ~0.1 s, MIP map build the rest). So textures before per-prim calls.
+
+Delegate: `hdPunkRay/session.*`, `hdPunkRay/renderDelegate.cpp` (`PUNKRAY_TIMING`). pbrt:
+`textures.*`, `gpu/memory.h`, `util/color.cpp`, `util/image.cpp`, `cpu/render.cpp`, tests in
+`punkrayapi_test.cpp`. Commits: pbrt fork `1b2b684` (patch 94); Punk Ray: the commit with this
+entry.
+
+**Done:**
+- **Texture cache.** `ImageTextureBase`'s MIP maps live in process memory
+  (`PunkRayProcessAllocator`) and outlive worlds while the file's modification time and size
+  are unchanged; a changed file loads again. At a world's end, textures that world didn't
+  use are evicted, oldest first, while the cache is over `PUNKRAY_TEXTURE_CACHE_MB` (default a
+  quarter of the RAM; 0 keeps none). With the L2 arena (`--gpu-memory device`) they stay per
+  world.
+- Kept images point to gamma color encodings, which are now process memory too, and an
+  `Image`'s channel names now use the image's allocator (they were in the default one, a
+  world's: ASan caught the use after free).
+- `PUNKRAY_TIMING=1` prints a render's phases (scene text, sent, pbrt's commit, first pixels).
+
+**Tests:**
+- `PunkRayAPI.TextureCache`: a second world loads nothing; a changed file loads again and
+  renders differently, the restored file renders as before; a 1-byte budget evicts what the
+  last world didn't use. Passes on CPU, ASan and GPU (managed, host, device).
+- Light edits on the textured shader ball: CPU 0.35-0.40 s per edit (pbrt's world 0.16 s)
+  vs ~1.1 s; GPU 0.63-0.98 s (world 0.47 s) vs ~1.3 s.
+- The 74 scenes in one process: identical on CPU (volpath, wavefront) and GPU (managed,
+  device); ASan clean (volpath, wavefront). `pbrt_test` 462/462 CPU, 463/463 GPU.
+- `FreedWorlds`' tracked-GPU bound is now 4 MB: the live world's per-thread 1 MiB
+  `GPUVisibleNew` buffers vary by a MiB between worlds, which failed the 1 MB bound
+  after the other tests had run.
+
+**Known, older than this step:** under `--gpu-memory device`, `pbrt_test`'s `ParityWithText`,
+`TextScene` and `ConvertedScenes` fault on the GPU (also at patch 93): each renders a one-shot
+text scene, then an API scene in the same process. The delegate and `punkray --replay` never
+do that, and their 74 scenes match in device mode.
+
+**Next:** per-prim `Emit` with dirty bits, and PLYs as buffers.

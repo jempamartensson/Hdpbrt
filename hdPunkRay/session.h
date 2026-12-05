@@ -18,6 +18,12 @@
 
 namespace punkray {
 
+// PUNKRAY_TIMING=1: each render start's phases on stderr, in seconds since
+// TimingMark (the start of StartRender).
+bool TimingOn();
+void TimingMark();
+void TimingNote(const std::string &what);
+
 class PbrtSession {
 public:
     PbrtSession();

@@ -1307,7 +1307,9 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
 {
     if (width <= 0 || height <= 0 || _tempDir.empty())
         return false;
+    punkray::TimingMark();
     _session.Stop();
+    punkray::TimingNote("stopped");
 
     const int n = ++_renderCount;
     const std::string sceneFile = _tempDir + "/scene_" + std::to_string(n) + ".pbrt";
@@ -1698,6 +1700,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             if (TfStringStartsWith(kv.first.GetString(), "pbrt:"))
                 _statsSettings[kv.first.GetString()] = kv.second;
     }
+    punkray::TimingNote("scene text (" + std::to_string(text.size() >> 10) + " KiB)");
     if (sceneApi)
         return _session.StartApi(exe, text, GetWorkingSpace().pbrtName, pfm, log, width, height,
                                  threads, extra, warmSpare);
