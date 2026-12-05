@@ -24,6 +24,7 @@ HdPunkRayInstancer::~HdPunkRayInstancer() = default;
 void HdPunkRayInstancer::Sync(HdSceneDelegate *delegate, HdRenderParam *renderParam,
                            HdDirtyBits *dirtyBits)
 {
+    ++_textVersion;  // SCENEAPI step 13: geoms' cached text is stale
     _UpdateInstancer(delegate, dirtyBits);
     std::lock_guard<std::mutex> lock(_mutex);
     const float w = HdPunkRay_SampleWindow;

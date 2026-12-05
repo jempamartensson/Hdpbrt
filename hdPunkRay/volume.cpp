@@ -23,6 +23,9 @@ HdPunkRayField::HdPunkRayField(SdfPath const &id) : HdField(id) {}
 
 void HdPunkRayField::Sync(HdSceneDelegate *sd, HdRenderParam *renderParam, HdDirtyBits *dirtyBits)
 {
+    // SCENEAPI step 13: volumes' cached text is stale.
+    if (renderParam)
+        ++static_cast<HdPunkRayRenderParam *>(renderParam)->delegate->fieldVersion;
     if (*dirtyBits & DirtyParams) {
         VtValue fp = sd->Get(GetId(), HdFieldTokens->filePath);
         std::string path;
@@ -74,6 +77,7 @@ void HdPunkRayVolume::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
 {
     SdfPath const &id = GetId();
     static_cast<HdPunkRayRenderParam *>(renderParam)->Edit();
+    _TextChanged();  // SCENEAPI step 13: the cached text is stale
     if (*dirtyBits & HdChangeTracker::DirtyMaterialId)
         SetMaterialId(sceneDelegate->GetMaterialId(id));
     if (HdChangeTracker::IsTransformDirty(*dirtyBits, id))
@@ -180,7 +184,7 @@ void HdPunkRayVolume::Write(std::ostream &os, HdRenderIndex &index, TfTokenVecto
     const float tempScale =
         _delegate->GetSetting<float>(HdPunkRaySettingsTokens->volumeTemperatureScale, 0.f);
 
-    const std::string name = "punkray_vol_" + std::to_string(ctx.volumeCounter++);
+    const std::string name = "punkray_vol_" + ctx.namePrefix + std::to_string(ctx.volumeCounter++);
     const GfVec3d lo = _bbox.GetMin(), hi = _bbox.GetMax();
     char box[512];
     // Outward-facing box: pbrt picks the medium a ray enters from the normal.

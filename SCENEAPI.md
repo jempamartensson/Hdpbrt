@@ -1229,3 +1229,76 @@ entry.
 
 **Still open:** emitters are not promoted (made again in place, step 11); animated and instanced
 shapes still rebuild.
+
+### Step 13 (2026-12-05): the world as per-prim chunks (PERFPLAN P1.2), pbrt patches 106-107
+
+pbrt: `punkraybuilder.*` (ChunkScene), `punkrayclient.h`, `punkrayapi.cpp`, tests in
+`punkrayapi_test.cpp`. Delegate: `renderDelegate.cpp`, `session.*`, `geom.cpp`, `volume.cpp`,
+`hdPunkRay.h`, the prims' `Sync`. Commits: pbrt fork `8e89dff` (patch 106), `11afb39` (patch
+107); Punk Ray: the commit with this entry.
+
+**Measured first** (5000 cubes, one moved or the light changed, CPU 1 spp): every edit cost
+~55 ms of whole-scene work, about 11 µs per prim: the delegate's text 13-15 ms, parsing and
+sending it 20-26 ms, pbrt's describe 17-20 ms (more than the 40 ms render). Shaderballs: 2 ms.
+
+**Deviation from section 6 (Jens, 2026-12-05: "per-prim chunks first").** Section 6 has each
+prim's `Write` rewritten as `Emit`; this step keeps `Write` and sends each prim's text as its
+own chunk, so all prim types are per-prim at once and SceneBuilder stays the reference. A typed
+`Emit` (meshes with buffers) comes next.
+
+**Done:**
+- **13a, `punkray::ChunkScene`** (host side). The world is keyed chunks of .pbrt text, kept in
+  one Scene. An unchanged chunk is skipped. A changed chunk is first built dry (calls recorded
+  with provisional ids): with the same structure (objects, types, references) it becomes
+  `SetParams`/`SetTransform`/`SetBinding`/`SetInstances`/`UpdateBuffer` on the kept objects,
+  so their handles and positions stay and Commit's in-place paths apply. Otherwise its objects
+  are deleted and it is made again, with the chunks that used its names (textures, media, named
+  materials, shared through `SceneBuilder::ShareNames`). The header's view lines are sent when
+  they change; its world lines (Integrator, Accelerator, Option, ColorSpace) reset everything.
+  A chunk whose text changes but no object does (a comment) sends its objects with string
+  parameters again, so files rewritten under the same name are read again.
+- **Fix in pbrt:** an in-place world commit binds the view again, so the film starts over.
+  `Replace` always sent the view too; without it the film went on accumulating the old
+  world's image (in-place edits came out as a blend of before and after).
+- **13b, describe only what was edited.** Commit keeps each object's described bytes and
+  describes again only objects edited since (`SetParams`, `SetTransform`, `SetBinding`,
+  `SetInstances`). A create, delete, buffer update, setting or Reset describes everything
+  (positions move). Kept bytes hold file stamps: a host sends an object again when its file
+  changes (ChunkScene: when the chunk's text changes).
+- **13c, the delegate sends chunks** (`PUNKRAY_CHUNKS=0`: the whole text, TextScene, as
+  before; also with `PUNKRAY_WORLD_IN_PLACE=0`). Chunks: one per light, one per material's
+  textures (no longer written into the first geom using them), one per geom (sorted by path).
+  Object and volume names carry the geom's path, so a geom's text doesn't depend on the others.
+  `# punkray rewritten files N` (COP images) leads every chunk. Each geom's text is kept and
+  written again only when `HdPunkRayGeom::TextKey` changes: the prim's Syncs, its material's
+  and instancers' Syncs, the camera's dicing if it was displaced, and what all geoms share
+  (settings version, light-link bits, fields, shutter, render tags).
+  `PUNKRAY_VERIFY_CHUNKS=1` writes every geom anyway and warns where kept text is stale.
+
+**Tests:**
+- `ChunkEdits` (CPU volpath, wavefront, GPU): first build, nothing, a move, a light, a
+  material, a texture (in place: bit-identical to cold builds of the same chunks), a texture
+  renamed (two chunks made again), a shape type change, a light removed, a prim added (within
+  tolerance); a cold ChunkScene equals TextScene over the same text. Ignoring the edited set in
+  13b, or dropping the view rebind, fails it.
+- `ChunkFileRewrite`: an image rewritten under the same name is read again when only the
+  comment changes (fails without the re-send), and not sent when the text is the same.
+- `pbrt_test` 468/468 CPU, 469/469 GPU; ASan `PunkRayAPI*` 23/23; `camera_moves.py` passes.
+- Delegate with `PUNKRAY_VERIFY_CHUNKS=1`: shaderballs moves, deformations and material edits,
+  camera orbits over displacement, linking, splats and pyro, GPU moves and deformations: no
+  stale text. Typhoon at baseline in chunk mode.
+
+**Measured** (5000 cubes, one moved, CPU 1 spp, render done after the edit):
+
+| | text (`PUNKRAY_CHUNKS=0`) | chunks |
+|---|---|---|
+| delegate: text | 15 ms | 1 of 5000 geoms written, 5 ms (header, lights, joining) |
+| delegate: send | 20-22 ms | 2 ms |
+| pbrt: describe | 19-20 ms | 5 ms |
+| render done | 103-112 ms | 65 ms |
+
+Shaderballs edits: unchanged (the harness's 0.077 s per call dominates).
+
+**Still open:** the view is bound again on every edit (~8 ms: the Film's file name changes
+per render); describe still joins every object's bytes (5 ms at 5000); PLYs are still files
+(next: meshes as buffers).

@@ -24,6 +24,12 @@ bool TimingOn();
 void TimingMark();
 void TimingNote(const std::string &what);
 
+// SCENEAPI step 13: one prim's part of the world (a light, a material's
+// textures, a geom), keyed by its path.
+struct SessionChunk {
+    std::string key, text;
+};
+
 class PbrtSession {
 public:
     PbrtSession();
@@ -54,10 +60,14 @@ public:
     // camera) is sent again and pbrt rebinds its world (patch 63's camera
     // path). colorSpace: the ColorSpace the text names. False: this build has
     // no scene API (HaveSceneApi) or pbrt didn't start.
+    // chunks (SCENEAPI step 13): the world as per-prim chunks (sceneText's
+    // world, the text after WorldBegin, in pieces); only those that changed
+    // are sent (punkray::ChunkScene) and pbrt keeps the rest of its world.
     bool StartApi(const std::string &pbrtExe, const std::string &sceneText,
                   const std::string &colorSpace, const std::string &outputPfm,
                   const std::string &logFile, int width, int height, int nThreads,
-                  const std::vector<std::string> &extraArgs, bool warmSpare);
+                  const std::vector<std::string> &extraArgs, bool warmSpare,
+                  const std::vector<SessionChunk> *chunks = nullptr);
     static bool HaveSceneApi();
 
     // Stop the running render, if any (a persistent pbrt is asked to stop

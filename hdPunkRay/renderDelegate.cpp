@@ -871,6 +871,7 @@ int HdPunkRayRenderDelegate::LinkBit(TfToken const &collection)
     }
     const int bit = int(_linkBits.size());
     _linkBits.emplace(collection, bit);
+    ++linkVersion;  // SCENEAPI step 13: geoms' cached text is stale
     return bit;
 }
 
@@ -1325,6 +1326,16 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     // an environment (dome, or the fallback white one) or empty. With an
     // empty background pbrt sends coverage as alpha, so the host's viewport
     // background shows through.
+    // SCENEAPI step 13: the world goes to pbrt as per-prim chunks (each
+    // sent only when its text changed: punkray::ChunkScene), through the scene
+    // API. PUNKRAY_CHUNKS=0 sends the whole text (TextScene) as before; so
+    // does PUNKRAY_WORLD_IN_PLACE=0 (a changed world starts a new process).
+    const bool sceneApi = HdPunkRay_Getenv("SCENE_API", "1") != "0" &&
+                          HdPunkRay_Getenv("PERSISTENT", "1") != "0" &&
+                          punkray::PbrtSession::HaveSceneApi();
+    const bool chunked = sceneApi && HdPunkRay_Getenv("CHUNKS", "1") != "0" &&
+                         HdPunkRay_Getenv("WORLD_IN_PLACE", "1") != "0";
+    std::vector<std::pair<std::string, std::string>> lightChunks;  // key, text
     std::string lightText;
     bool hasEnvironment = false;
     {
@@ -1346,10 +1357,14 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
                     hasEnvironment = true;
             }
             ls << one.str();
+            if (chunked && !one.str().empty())
+                lightChunks.push_back({"light:" + light->GetId().GetString(), one.str()});
         }
         if (numLights == 0) {
-            ls << "# no lights in the scene: add a uniform white environment\n"
-                  "LightSource \"infinite\" \"rgb L\" [1 1 1]\n";
+            const char *fallback = "# no lights in the scene: add a uniform white environment\n"
+                                   "LightSource \"infinite\" \"rgb L\" [1 1 1]\n";
+            ls << fallback;
+            lightChunks.push_back({"light:/__punkray_default", fallback});
             hasEnvironment = true;
         }
         lightText = ls.str();
@@ -1560,6 +1575,9 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
                  sy0, sy1);
         ctx.diceView = " \"float punkraydiceview\" " + HdPunkRay_Matrix(renderToWorld * view) + w;
     }
+    punkray::TimingNote("header and lights written");
+    // The world's chunks (chunked): lights, materials' textures, geoms.
+    std::vector<punkray::SessionChunk> chunks;
     {
         os << lightText;
         std::lock_guard<std::mutex> l(_registryMutex);
@@ -1567,8 +1585,82 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
         std::sort(geoms.begin(), geoms.end(), [](HdPunkRayGeom *a, HdPunkRayGeom *b) {
             return a->PrimPath() < b->PrimPath();
         });
-        for (HdPunkRayGeom *geom : geoms)
-            geom->Write(os, *index, renderTags, ctx);
+        if (!chunked) {
+            for (HdPunkRayGeom *geom : geoms)
+                geom->Write(os, *index, renderTags, ctx);
+        } else {
+            std::map<std::string, std::string> shared;
+            std::vector<punkray::SessionChunk> geomChunks;
+            // Each geom's text is kept and written again only when what it
+            // depends on changed (HdPunkRayGeom::TextKey, plus what all
+            // geoms share). PUNKRAY_VERIFY_CHUNKS=1 writes every geom and
+            // warns where the kept text differs (a dependency TextKey misses).
+            const bool verify = HdPunkRay_Getenv("VERIFY_CHUNKS", "0") == "1";
+            std::string common = std::to_string(GetRenderSettingsVersion()) + "|" +
+                                 std::to_string(linkVersion.load()) + "|" +
+                                 std::to_string(fieldVersion.load()) + "|";
+            {
+                char b[64];
+                const GfVec2f sh = GetShutter();
+                snprintf(b, sizeof(b), "%.9g %.9g|", sh[0], sh[1]);
+                common += b;
+                for (TfToken const &t : renderTags)
+                    common += t.GetString() + ",";
+                common += "|";
+            }
+            std::set<SdfPath> seen;
+            size_t written = 0, stale = 0;
+            for (HdPunkRayGeom *geom : geoms) {
+                const SdfPath &id = geom->PrimPath();
+                seen.insert(id);
+                _GeomText &cached = _geomText[id];
+                const bool same = cached.key == common + geom->TextKey(*index, ctx);
+                if (!same || verify) {
+                    std::ostringstream one;
+                    one.imbue(std::locale::classic());
+                    std::map<std::string, std::string> mine;
+                    ctx.sharedChunks = &mine;
+                    ctx.objectCounter = ctx.volumeCounter = 0;
+                    ctx.namePrefix = id.GetString() + ":";
+                    geom->Write(one, *index, renderTags, ctx);
+                    ++written;
+                    if (same && (one.str() != cached.text || mine != cached.shared)) {
+                        ++stale;
+                        PUNKRAY_WARN("hdPunkRay: PUNKRAY_VERIFY_CHUNKS: %s's kept text is stale",
+                                     id.GetText());
+                    }
+                    cached.text = one.str();
+                    cached.shared = std::move(mine);
+                    cached.key = common + geom->TextKey(*index, ctx);
+                }
+                for (const auto &kv : cached.shared)
+                    shared.emplace(kv);
+                if (!cached.text.empty())
+                    geomChunks.push_back({"geom:" + id.GetString(), cached.text});
+            }
+            ctx.sharedChunks = nullptr;
+            for (auto it = _geomText.begin(); it != _geomText.end();)
+                it = seen.count(it->first) ? std::next(it) : _geomText.erase(it);
+            punkray::TimingNote("geoms written (" + std::to_string(written) + " of " +
+                                std::to_string(geoms.size()) +
+                                (verify ? ", " + std::to_string(stale) + " stale" : "") + ")");
+            // Files rewritten under the same name (COP images): each chunk
+            // says how many, so a chunk naming one is sent again.
+            const std::string epoch =
+                _fileEpoch > 0
+                    ? "# punkray rewritten files " + std::to_string(_fileEpoch.load()) + "\n"
+                    : std::string();
+            for (auto &[key, text] : lightChunks)
+                chunks.push_back({key, epoch + text});
+            for (auto &[key, text] : shared) {
+                os << text;
+                chunks.push_back({key, epoch + text});
+            }
+            for (auto &c : geomChunks) {
+                os << c.text;
+                chunks.push_back({c.key, epoch + std::move(c.text)});
+            }
+        }
     }
 
     std::string text = os.str();
@@ -1608,9 +1700,6 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     // PUNKRAY_SCENE_API=0 writes the file as before; so does a build without the
     // client (no -DPBRT_SOURCE) and PUNKRAY_PERSISTENT=0 (a new pbrt per render
     // reading its file).
-    const bool sceneApi = HdPunkRay_Getenv("SCENE_API", "1") != "0" &&
-                          HdPunkRay_Getenv("PERSISTENT", "1") != "0" &&
-                          punkray::PbrtSession::HaveSceneApi();
     if (!sceneApi) {
         std::ofstream f(sceneFile);
         f << text;
@@ -1703,7 +1792,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
     punkray::TimingNote("scene text (" + std::to_string(text.size() >> 10) + " KiB)");
     if (sceneApi)
         return _session.StartApi(exe, text, GetWorkingSpace().pbrtName, pfm, log, width, height,
-                                 threads, extra, warmSpare);
+                                 threads, extra, warmSpare, chunked ? &chunks : nullptr);
     return _session.Start(exe, sceneFile, pfm, log, width, height, threads, extra,
                           persistent, warmSpare);
 }

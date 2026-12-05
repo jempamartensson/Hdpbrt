@@ -1396,6 +1396,7 @@ void HdPunkRayMaterial::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *rend
                           HdDirtyBits *dirtyBits)
 {
     static_cast<HdPunkRayRenderParam *>(renderParam)->Edit();
+    ++_textVersion;  // SCENEAPI step 13: geoms' cached text is stale
     t_workingSpace = _delegate ? _delegate->GetWorkingSpace() : HdPunkRayWorkingSpace();
     // Both versions of the material, so pbrt:materialPreview can switch
     // without fetching materials again (Hydra resolves the render context

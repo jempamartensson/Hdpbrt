@@ -205,6 +205,12 @@ struct HdPunkRayWriteContext {
     int objectCounter = 0;
     int volumeCounter = 0;
     size_t numMeshes = 0, numInstances = 0;
+    // SCENEAPI step 13 (the scene as per-prim chunks): a material's textures
+    // (and the displayColor texture) go to their own chunk, by key, not to
+    // the first geom's text; names counted per geom (objects, volumes) carry
+    // the geom's prefix, so a geom's text doesn't depend on the others.
+    std::map<std::string, std::string> *sharedChunks = nullptr;
+    std::string namePrefix;
 };
 
 class HdPunkRayRenderParam : public HdRenderParam {
@@ -273,8 +279,11 @@ public:
 
     // The description to render: the preview one under pbrt:materialPreview.
     HdPunkRayMaterialDesc GetDesc() const;
+    // SCENEAPI step 13: bumped by every Sync (geoms' cached text depends on it).
+    uint64_t TextVersion() const { return _textVersion.load(); }
 
 private:
+    std::atomic<uint64_t> _textVersion{1};
     HdPunkRayMaterialDesc _Build(VtValue const &materialResource) const;
     void _BuildDisplacement(HdMaterialNetworkMap const &map, HdPunkRayMaterialDesc *result) const;
 
@@ -335,8 +344,11 @@ public:
     // a value. False when no instancer in the chain has the primvar.
     bool ComputeInstancePrimvar(SdfPath const &prototypeId, std::string const &name, int width,
                                 std::vector<float> *values, std::vector<char> *has);
+    // SCENEAPI step 13: bumped by every Sync (geoms' cached text depends on it).
+    uint64_t TextVersion() const { return _textVersion.load(); }
 
 private:
+    std::atomic<uint64_t> _textVersion{1};
     std::mutex _mutex;
     std::map<SdfPath, VtIntArray> _indices;
     std::vector<VtArray<TfToken>> _categories;  // by instance index
@@ -441,8 +453,17 @@ public:
     // session (checkpoints hash the scene text; the BVH and light sampler
     // follow the order).
     SdfPath const &PrimPath() const { return _Prim().GetId(); }
+    // SCENEAPI step 13: what Write's text depends on, as a string (equal
+    // keys: the text the last Write gave): this prim's Syncs, its material's
+    // and instancers', and the camera's dicing if it was displaced. The
+    // delegate adds what all geoms share (settings, shutter, render tags).
+    std::string TextKey(HdRenderIndex &index, HdPunkRayWriteContext const &ctx) const;
 
 protected:
+    // Every Sync (each subclass's) calls this first.
+    void _TextChanged() { ++_textVersion; }
+    std::atomic<uint64_t> _textVersion{1};
+    mutable bool _wroteDisplaced = false;
     virtual HdRprim const &_Prim() const = 0;
     // pbrt Shape lines in object space ("" for nothing); extra goes on every
     // Shape (prim id, alpha). Called with _mutex held.
@@ -972,6 +993,17 @@ private:
     std::chrono::steady_clock::time_point _lastHoudiniPoll;
     std::mutex _linkMutex;
     std::map<TfToken, int> _linkBits;
+public:
+    // SCENEAPI step 13: what every geom's text depends on beyond its own
+    // inputs: the light-link bits (they only grow) and the fields (volumes).
+    std::atomic<uint64_t> linkVersion{0}, fieldVersion{0};
+private:
+    // Geoms' text from the last render, by path (StartRender, chunked).
+    struct _GeomText {
+        std::string key, text;
+        std::map<std::string, std::string> shared;  // its sharedChunks entries
+    };
+    std::map<SdfPath, _GeomText> _geomText;
     punkray::PbrtSession _session;
     // GPUPLAN H4: what the last render ran on ("cpu", or "gpu" and pbrt's
     // "GPU n: <name>" line, read from its log); warn once about a fallback.

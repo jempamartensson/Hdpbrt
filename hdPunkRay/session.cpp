@@ -105,6 +105,9 @@ struct PbrtSession::Api {
     // The scene text sent: the whole first time, then the view while the
     // world stays the same.
     std::unique_ptr<punkray::TextScene> text;
+    // SCENEAPI step 13: the world as chunks (instead of text), after the
+    // first chunked render of this process.
+    std::unique_ptr<punkray::ChunkScene> chunks;
     // Commit (pbrt builds the world: seconds) and Render, off the host's
     // thread. Joined after the process is killed (a Commit waiting for it
     // returns then).
@@ -905,7 +908,8 @@ void PbrtSession::_StopApi()
 bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneText,
                            const std::string &colorSpace, const std::string &outputPfm,
                            const std::string &logFile, int width, int height, int nThreads,
-                           const std::vector<std::string> &extraArgs, bool warmSpare)
+                           const std::vector<std::string> &extraArgs, bool warmSpare,
+                           const std::vector<SessionChunk> *chunks)
 {
     Stop();
     if (_listenFd < 0)
@@ -945,7 +949,39 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         return false;
     };
 
-    const bool keep = _active.pid > 0 && _api->text->CanUpdate(sceneText);
+    // SCENEAPI step 13: the header (up to WorldBegin) and the chunks.
+    std::string header;
+    std::vector<punkray::ChunkScene::Chunk> chunkList;
+    if (chunks) {
+        const size_t wb = sceneText.find("\nWorldBegin\n");
+        header = sceneText.substr(0, wb == std::string::npos ? sceneText.size() : wb + 1);
+        chunkList.reserve(chunks->size());
+        for (const SessionChunk &c : *chunks)
+            chunkList.push_back({c.key, c.text});
+    }
+    auto sendChunks = [&](const char *what) {
+        punkray::Status s;
+        if (!_api->chunks)
+            _api->chunks = std::make_unique<punkray::ChunkScene>(*_api->scene, colorSpace);
+        if (!(s = _api->chunks->Update(header, chunkList)))
+            return s;
+        if (TimingOn()) {
+            const punkray::ChunkScene::Stats &cs = _api->chunks->stats();
+            TimingNote(std::string(what) + " (chunks: " + std::to_string(cs.same) + " same, " +
+                       std::to_string(cs.edited) + " edited, " + std::to_string(cs.remade) +
+                       " remade, " + std::to_string(cs.added) + " added, " +
+                       std::to_string(cs.removed) + " removed; " + std::to_string(cs.calls) +
+                       " calls" + (cs.view ? ", view" : "") + ")");
+        }
+        return s;
+    };
+    // A process that took text last goes on with chunks after a Reset (a
+    // ChunkScene's first Update), and the other way round TextScene's Replace.
+    const bool chunkedBefore = _api && _api->chunks;
+    if (_api && !chunks)
+        _api->chunks.reset();
+    const bool keep = _active.pid > 0 && !chunks && !chunkedBefore &&
+                      _api->text->CanUpdate(sceneText);
     // PERFPLAN P1.1: a changed world goes to the running process, which frees
     // the old one (CPU and GPU). Not after a failed render, and not with
     // PUNKRAY_WORLD_IN_PLACE=0 (a new process: the warm spare on the GPU).
@@ -959,6 +995,10 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         if (!(st = _api->text->Update(sceneText)))
             return fail(st.message);
         TimingNote("sent (view)");
+    } else if (inPlace && chunks) {
+        _logFile = _active.log;
+        if (!(st = sendChunks("sent (world, in place)")))
+            return fail(st.message);
     } else if (inPlace) {
         _logFile = _active.log;
         if (!(st = _api->text->Replace(sceneText)))
@@ -1003,9 +1043,14 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
             return fail(st.message);
         api->text = std::make_unique<punkray::TextScene>(*api->scene, colorSpace);
         _api = std::move(api);
-        if (!(st = _api->text->Update(sceneText)))
-            return fail(st.message);
-        TimingNote("sent (new process)");
+        if (chunks) {
+            if (!(st = sendChunks("sent (new process)")))
+                return fail(st.message);
+        } else {
+            if (!(st = _api->text->Update(sceneText)))
+                return fail(st.message);
+            TimingNote("sent (new process)");
+        }
         std::lock_guard<std::mutex> sl(_statsMutex);
         _memCurrent = _memPeak = 0;  // a new process
     }
@@ -1056,7 +1101,8 @@ void PbrtSession::_DropApi() { _api.reset(); }
 void PbrtSession::_StopApi() {}
 bool PbrtSession::StartApi(const std::string &, const std::string &, const std::string &,
                            const std::string &, const std::string &, int, int, int,
-                           const std::vector<std::string> &, bool)
+                           const std::vector<std::string> &, bool,
+                           const std::vector<SessionChunk> *)
 {
     return false;
 }

@@ -37,6 +37,7 @@ void HdPunkRayPoints::Sync(HdSceneDelegate *sceneDelegate, HdRenderParam *render
 {
     SdfPath const &id = GetId();
     static_cast<HdPunkRayRenderParam *>(renderParam)->Edit();
+    _TextChanged();  // SCENEAPI step 13: the cached text is stale
 
     if (*dirtyBits & HdChangeTracker::DirtyMaterialId)
         SetMaterialId(sceneDelegate->GetMaterialId(id));

@@ -469,6 +469,34 @@ GfMatrix4d HdPunkRayGeom::WorldXformAt(float t) const
     return HdPunkRay_XformAt(_xform, t);
 }
 
+std::string HdPunkRayGeom::TextKey(HdRenderIndex &index, HdPunkRayWriteContext const &ctx) const
+{
+    HdRprim const &prim = _Prim();
+    std::string k = std::to_string(_textVersion.load());
+    SdfPath const &matId = prim.GetMaterialId();
+    k += '|';
+    k += matId.GetString();
+    if (!matId.IsEmpty())
+        if (auto *m = static_cast<HdPunkRayMaterial *>(
+                index.GetSprim(HdPrimTypeTokens->material, matId)))
+            k += '@' + std::to_string(m->TextVersion());
+    for (SdfPath id = prim.GetInstancerId(); !id.IsEmpty();) {
+        auto *pi = static_cast<HdPunkRayInstancer *>(index.GetInstancer(id));
+        if (!pi)
+            break;
+        k += '|' + id.GetString() + '@' + std::to_string(pi->TextVersion());
+        id = pi->GetParentId();
+    }
+    if (_wroteDisplaced) {
+        char b[128];
+        snprintf(b, sizeof(b), "|%.9g %d %.17g %.17g %.17g", ctx.dicePixel, int(ctx.diceOrtho),
+                 ctx.cameraPos[0], ctx.cameraPos[1], ctx.cameraPos[2]);
+        k += b;
+        k += ctx.diceView;
+    }
+    return k;
+}
+
 void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                        TfTokenVector const &renderTags, HdPunkRayWriteContext &ctx) const
 {
@@ -511,8 +539,12 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         if (auto *m = static_cast<HdPunkRayMaterial *>(
                 index.GetSprim(HdPrimTypeTokens->material, matId))) {
             mat = m->GetDesc();
-            if (!mat.textures.empty() && ctx.texturesWritten.insert(matId).second)
-                os << mat.textures;
+            if (!mat.textures.empty()) {
+                if (ctx.sharedChunks)
+                    ctx.sharedChunks->emplace("mtl:" + matId.GetString(), mat.textures);
+                else if (ctx.texturesWritten.insert(matId).second)
+                    os << mat.textures;
+            }
         }
     }
     // True displacement (pbrt patch 39), diced in screen space. Curves become
@@ -520,6 +552,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     const bool displaced = (!mat.displacementTexture.empty() || !mat.displacementGraph.empty()) &&
                            ctx.dicePixel > 0 &&
                            _delegate->GetSetting<bool>(HdPunkRaySettingsTokens->displacement, true);
+    _wroteDisplaced = displaced;
     _PrepareWrite(displaced);
     // Per-vertex primvars for "punkrayprimvar" textures (meshes and tubes;
     // other shapes give _PrimvarFile nothing and the textures their defaults).
@@ -597,9 +630,13 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     std::string displayColorTex;
     if (haveCd) {
         displayColorTex = HdPunkRay_DisplayColorTexture;
-        if (ctx.texturesWritten.insert(SdfPath("/__punkray_displayColor")).second)
-            os << "Texture " << HdPunkRay_Quote(displayColorTex)
-               << " \"spectrum\" \"punkrayprimvar\" \"string primvar\" \"displayColor\"\n";
+        const std::string cdText = "Texture " + HdPunkRay_Quote(displayColorTex) +
+                                   " \"spectrum\" \"punkrayprimvar\" \"string primvar\" "
+                                   "\"displayColor\"\n";
+        if (ctx.sharedChunks)
+            ctx.sharedChunks->emplace("mtl:/__punkray_displayColor", cdText);
+        else if (ctx.texturesWritten.insert(SdfPath("/__punkray_displayColor")).second)
+            os << cdText;
     }
     std::string matLine = HdPunkRay_MaterialLine(mat, _hasDisplayColor ? &_displayColor : nullptr,
                                               _irReflectance, displayColorTex, _reflectanceSpectrum);
@@ -724,7 +761,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
             os << "  " << shapes << "AttributeEnd\n";
         } else {
             // N-key transform motion only exists for object instances.
-            std::string name = "punkray_obj_" + std::to_string(ctx.objectCounter++);
+            std::string name = "punkray_obj_" + ctx.namePrefix + std::to_string(ctx.objectCounter++);
             os << "ObjectBegin " << HdPunkRay_Quote(name) << "\n  Identity\n  " << matLine << "  "
                << areaLight << diceShapes(xf.front()) << "ObjectEnd\nAttributeBegin "
                << (motionAttr.empty() ? xform : motionAttr) << " ObjectInstance "
@@ -732,7 +769,7 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
         }
         ++ctx.numMeshes;
     } else {
-        std::string name = "punkray_obj_" + std::to_string(ctx.objectCounter++);
+        std::string name = "punkray_obj_" + ctx.namePrefix + std::to_string(ctx.objectCounter++);
         GfMatrix4d nearest = xf[0] * inst[0][0];
         if (displaced) {
             double best = 1e300;
