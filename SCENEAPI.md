@@ -1175,5 +1175,9 @@ fork `42c02ae` (patch 102); Punk Ray: the commit with this entry.
 - Delegate, shaderballs key rect light moved at 1 spp: CPU 0.18 s, GPU 0.36-0.54 s per edit
   (before, a full rebuild: about 0.8 s and 1.6-3 s, as the gold ball's move).
 
-**Next:** deformation timings (points edits rewrite the PLY in place).
+**Deformations** (measured after step 11, no change needed): the delegate rewrites a deformed
+mesh's PLY in place and the shape is made again alone. Shaderballs gold ball's
+`PreviewSurface` (3038 points, subdivided) with its points scaled, at 1 spp: CPU 0.28-0.33 s,
+GPU 0.37 s per edit; pbrt's RSS flat over 40 edits (CPU 755 MiB at edits 20 and 40, GPU
+294 MiB).
 
