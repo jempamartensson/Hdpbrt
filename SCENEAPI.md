@@ -919,4 +919,14 @@ entry.
 text scene, then an API scene in the same process. The delegate and `punkray --replay` never
 do that, and their 74 scenes match in device mode.
 
-**Next:** per-prim `Emit` with dirty bits, and PLYs as buffers.
+**Fix after this step (pbrt patch 95):** pbrt crashed (SIGSEGV or abort) on light and camera
+edits of `examples/shaderballs`, and the delegate fell back to a new process each time. A
+render thread's `ScratchBuffer` (`PunkRayShadowPassThrough`'s thread_local one, for shadow rays
+through punkraylayered materials) came from the view's memory and was freed at the next
+camera move. `ScratchBuffer` now uses the heap. Test: `PunkRayAPI.ScratchAcrossViews` (ASan
+reports the use-after-free without the fix). Typhoon unchanged.
+
+**Next (Jens, 2026-12-05: "Incremental commit first"):** shaderballs' key-light edit is 0.92 s
+CPU / 1.65 s GPU, of which pbrt's world rebuild is 0.87 s (BVH 0.49, dome map 0.15, PLY reads
+0.14) and the host 1 ms. So pbrt keeps the world when only lights changed, before per-prim
+`Emit` and PLYs as buffers.
