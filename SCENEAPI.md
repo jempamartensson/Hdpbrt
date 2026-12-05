@@ -930,3 +930,75 @@ reports the use-after-free without the fix). Typhoon unchanged.
 CPU / 1.65 s GPU, of which pbrt's world rebuild is 0.87 s (BVH 0.49, dome map 0.15, PLY reads
 0.14) and the host 1 ms. So pbrt keeps the world when only lights changed, before per-prim
 `Emit` and PLYs as buffers.
+
+### Step 6a (2026-12-05): lights-only commits on the CPU (PERFPLAN P1.3), pbrt patch 96
+
+pbrt: `punkrayapi.cpp`, `cpu/render.*`, `lights.h`, `paramdict.cpp`, tests in
+`punkrayapi_test.cpp`. Delegate: `hdPunkRay/session.cpp` (the timing line names what was rebuilt).
+Commits: pbrt fork `a69d51d` (patch 96); Punk Ray: the commit with this entry.
+
+The delegate is unchanged: a world change still goes as `TextScene::Replace` (Reset and every
+call again). pbrt decides what to rebuild.
+
+**Done:**
+- **World description.** At a Commit after a world change, the Scene compares its description
+  with the one the world was built from. It covers everything but the lights and the view. Ids
+  count as positions in their kind, buffers as a hash of their bytes, and a string that names a
+  file also as its modification time and size (a PLY rewritten in place is a change). If only
+  lights differ, the CPU world stays and the report says `lights` (with `view`).
+- **Other lights** (distant, dome, point, spot, ...) that changed are made again, each in its
+  own memory, freed when it's made again. Unchanged ones stay, so an image dome keeps its map.
+  With a light more or fewer, all of them are made again.
+- **Area lights** (USD rect, disk, sphere and cylinder lights; emissive shapes) of top-level
+  static shapes without an emission image are made again in place with the new
+  `AreaLightSource` parameters (the aggregate's primitives point to them), up to 100k
+  triangles' worth. Others, and any shape or material change, rebuild the world.
+- The kept world keeps its render origin, as a camera move does.
+- Textures, materials and media are named by position in their kind (`tex3`), not by id, so a
+  resent world names them as the kept one did.
+- Spectrum files are cached in process memory, keyed by file stamp, and locked.
+
+**Tests:**
+- `PunkRayAPI.LightsOnlyCommit`: 17 edits (light radiance, a light more and fewer, a light in
+  a medium, with a camera move, emissive shapes and an `interface` emitter, an image dome
+  kept and changed, a material, a transform, a PLY rewritten in place). Each image is
+  bit-identical to a cold build of the edited scene, and each edit keeps or rebuilds the world
+  as expected. Clean under ASan.
+- Delegate light edits at 1 spp (CPU), edit and pbrt commit:
+  - shaderballs key light: 0.92 s (commit 0.78 s) -> 0.18 s (0.008 s);
+  - shaderballs dome: 0.36 s (0.14 s: its map is read again);
+  - textured shader ball 0.36 -> 0.18 s; hair 0.38 -> 0.19 s.
+  The 0.18 s that's left is the delegate's restart pause and the render.
+- `pbrt_test` 464/464 CPU, 465/465 GPU; the 74 scenes in one process identical (CPU volpath,
+  wavefront, GPU).
+
+**Next:** the same for wavefront and GPU worlds (step 6b); then material edits.
+
+### Step 6b (2026-12-05): lights-only commits on wavefront and GPU worlds, pbrt patch 97
+
+pbrt: `punkrayapi.cpp`, `wavefront/integrator.*`, `wavefront/wavefront.*`, `cpu/render.*`,
+`gpu/memory.*`. Commits: pbrt fork `efe7ccb` (patch 97); Punk Ray: the commit with this entry.
+
+**Done:**
+- The wavefront integrator (CPU `--wavefront` and the GPU) keeps its lights, media and textures
+  as a CPU world record without aggregate. The same functions replace its other lights and
+  update its area lights in place. Then it makes its infinite-light list and light sampler again.
+- A world without the escaped-ray queue (no infinite light when built) rebuilds when an
+  infinite light comes.
+- With the L2 arena (`--gpu-memory device`) every world change rebuilds: the host's copy of the
+  world isn't the GPU's.
+- On GPU runs, lights made again go to a capture set of the tracked GPU memory
+  (`EndCapture` closes a set without freeing it). They're bump-allocated in 1 MiB blocks: an
+  image dome's thousand small arrays took 0.8 s as single managed allocations, 0.17 s now.
+
+**Tests:**
+- `PunkRayAPI.LightsOnlyCommit` on CPU volpath, CPU wavefront and the GPU, each image
+  bit-identical to a cold build (skipped with the arena).
+- Delegate light edits at 1 spp on the GPU, edit and pbrt commit:
+  - shaderballs key light: 1.65 s -> 0.27 s (0.007 s);
+  - shaderballs dome: 0.45 s (0.17 s);
+  - textured shader ball: 0.18 s.
+- `pbrt_test` 464/464 CPU, 465/465 GPU; the 74 scenes identical (CPU volpath, wavefront, GPU).
+
+**Next:** material edits on a kept world, then per-prim Emit and PLYs as buffers.
+

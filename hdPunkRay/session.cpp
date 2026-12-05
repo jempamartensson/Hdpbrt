@@ -1022,10 +1022,13 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
     a->worker = std::thread([this, a]() {
         punkray::SceneInterface::CommitReport report;
         punkray::Status s = a->scene->Commit(&report);
-        if (TimingOn())
-            TimingNote(std::string("committed (pbrt: ") +
-                       (report.fullRebuild ? "world" : "view") + " " +
+        if (TimingOn()) {
+            std::string rebuilt;
+            for (const std::string &what : report.rebuilt)
+                rebuilt += (rebuilt.empty() ? "" : "+") + what;
+            TimingNote("committed (pbrt: " + (rebuilt.empty() ? "nothing" : rebuilt) + " " +
                        std::to_string(report.seconds).substr(0, 5) + " s)");
+        }
         if (s) {
             std::lock_guard<std::mutex> lock(a->renderMutex);
             if (a->stopRequested) {
