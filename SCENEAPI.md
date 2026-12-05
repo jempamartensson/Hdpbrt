@@ -1000,5 +1000,33 @@ pbrt: `punkrayapi.cpp`, `wavefront/integrator.*`, `wavefront/wavefront.*`, `cpu/
   - textured shader ball: 0.18 s.
 - `pbrt_test` 464/464 CPU, 465/465 GPU; the 74 scenes identical (CPU volpath, wavefront, GPU).
 
-**Next:** material edits on a kept world, then per-prim Emit and PLYs as buffers.
+**Next:** material edits on a kept world (step 7), then per-prim Emit and PLYs as buffers.
+
+### Step 7 (2026-12-05): material parameter edits keep the world (PERFPLAN P1.4), pbrt patch 98
+
+pbrt: `punkrayapi.cpp`, `cpu/render.*`, `wavefront/integrator.*`, `wavefront/wavefront.*`.
+Commits: pbrt fork `681beac` (patch 98); Punk Ray: the commit with this entry.
+
+**Done:**
+- A material's parameters leave the world description. Its type and normal map stay in it, and
+  an `interface` material stays whole.
+- When only lights and materials' parameters changed, the world stays. Each changed named
+  material is made again (with the world's textures, named materials and the old normal map) and
+  moved over the old object, which the primitives point to. The memory of its previous remake is
+  freed.
+- These rebuild: a material of another class; on wavefront/GPU, a material whose evaluation
+  needs kernels the integrator doesn't launch (basic or universal evaluation, subsurface); any
+  texture change.
+- The CommitReport says `materials`, then `lights` if they changed too.
+
+**Tests:**
+- `PunkRayAPI.LightsOnlyCommit` gains material edits: a parameter, a parameter more, a texture
+  for a color and back, an edit after a rebuild. A texture's parameter and a material's type
+  still rebuild. All bit-identical to cold builds on CPU volpath, wavefront and the GPU.
+- `ParityWithText`'s material edit now keeps the world.
+- Delegate, shaderballs gold `base_color` at 1 spp: 0.18 s on the CPU, 0.27 s on the GPU (pbrt
+  commit under 0.01 s). These were full rebuilds (0.92 s and 1.65 s).
+
+**Next:** texture edits (P1.4's other half: remake the texture and the materials using it),
+then per-prim Emit and PLYs as buffers.
 
