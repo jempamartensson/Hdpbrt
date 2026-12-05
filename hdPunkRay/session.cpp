@@ -956,8 +956,16 @@ bool PbrtSession::StartApi(const std::string &pbrtExe, const std::string &sceneT
         const size_t wb = sceneText.find("\nWorldBegin\n");
         header = sceneText.substr(0, wb == std::string::npos ? sceneText.size() : wb + 1);
         chunkList.reserve(chunks->size());
-        for (const SessionChunk &c : *chunks)
-            chunkList.push_back({c.key, c.text});
+        for (const SessionChunk &c : *chunks) {
+            punkray::ChunkScene::Chunk k{c.key, c.text, {}};
+            for (const SessionBuffer &b : c.buffers) {
+                static const punkray::ElemType types[] = {
+                    punkray::ElemType::Float, punkray::ElemType::Int, punkray::ElemType::Point2,
+                    punkray::ElemType::Point3, punkray::ElemType::Normal3};
+                k.buffers.push_back({b.name, types[b.type], b.count, b.data});
+            }
+            chunkList.push_back(std::move(k));
+        }
     }
     auto sendChunks = [&](const char *what) {
         punkray::Status s;

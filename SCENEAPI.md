@@ -1302,3 +1302,60 @@ Shaderballs edits: unchanged (the harness's 0.077 s per call dominates).
 **Still open:** the view is bound again on every edit (~8 ms: the Film's file name changes
 per render); describe still joins every object's bytes (5 ms at 5000); PLYs are still files
 (next: meshes as buffers).
+
+### Step 14 (2026-12-05): meshes as buffers, pbrt patch 108
+
+pbrt: `punkrayclient.*` (`Params::Parse` reads `"buffer P" "name"`), `punkraybuilder.*`
+(`SceneBuilder::ShareBuffers`, `ChunkScene::Chunk::buffers`), `punkrayapi.cpp`
+(`UpdateBuffer`), test `ChunkBuffers`. Delegate: `mesh.cpp`, `geom.cpp`, `renderDelegate.cpp`,
+`session.*`, `hdPunkRay.h`. Commits: pbrt fork `5faeb43` (patch 108); Punk Ray: the commit with this
+entry.
+
+**Measured first** (gold shader ball, 93k triangles, deformed, CPU 1 spp): pbrt's rebuild of
+the shape took 58 ms, 25 ms of it reading the 10 MB PLY (`TriQuadMesh::ReadPLY` timed alone);
+the delegate wrote the file on every Sync.
+
+**Done:**
+- **Buffers in chunks.** A chunk carries buffers (name, element type, count, shared data),
+  made before its text is read; the text names them with `"buffer <param>" "<name>"`
+  parameters (`Params::Parse` with a buffer resolver, `SceneBuilder::ShareBuffers`). A chunk
+  counts as changed when a buffer's data pointer or size changes; the dry build compares bytes,
+  so only changed buffers are sent (`UpdateBuffer`, also with a new size) and the shape is made
+  again in place. Buffers added or dropped change the structure: the chunk is made again.
+- **`UpdateBuffer` describes only the buffer's users** (shapes, area lights, instances,
+  textures, materials, media, lights naming it) when its size stays; a new size, or a camera
+  or setting naming it, describes everything, as before.
+- **The delegate's meshes** keep their plymesh data in memory (`_PlyData`: P, N, uv,
+  indices, shared with the chunks sent) and write the PLY only when a path is needed
+  (`_PlyFile`: the whole-text path, `pbrt:exportPath`, checkpoints, bakes). The chunked path
+  sends `Shape "plymesh" "buffer P" "<path>:P" ...`. Files still: deformation blur's poses,
+  displacement primvars, curves. `PUNKRAY_MESH_BUFFERS=0` sends files as before. An export
+  or a checkpoint (its scene hash reads the files) keeps the file form; the text cache keys
+  on it.
+
+**Tests:**
+- `ChunkBuffers` (CPU, GPU): the same buffers skipped; new buffers with the same bytes sent
+  as nothing; moved points (P and N updated) and a finer grid (four buffers resized) edited
+  in place; N dropped makes the chunk again. Each kept render is bit-identical to a cold build
+  of the same mesh written inline in the text. Not marking the shapes edited on
+  `UpdateBuffer` fails it.
+- `pbrt_test` 470/470 CPU, 471/471 GPU; ASan `PunkRayAPI*` 24/24.
+- Typhoon at baseline, and its 52 materials and linking renders are byte-identical to the
+  PLY-mode run; no mesh PLY written (shaderballs: 0 with buffers, 53 without).
+  `PUNKRAY_VERIFY_CHUNKS=1` on deformations (CPU, GPU): no stale text.
+
+**Measured** (render done after the edit, 1 spp):
+
+| | PLY files | buffers |
+|---|---|---|
+| gold ball deformed, CPU: pbrt rebuild | 58 ms | 34 ms |
+| gold ball deformed, CPU: render done | 124 ms | 99 ms |
+| gold ball deformed, GPU: committed / render done | 89 / 157 ms | 64 / ~128 ms |
+| 5000 cubes, first render: render done | 249 ms | 209 ms |
+
+Describe of the deformed shape went 0.3 → 3 ms (it hashes the 10 MB of buffers).
+
+**Still open:** deformation blur's poses as `punkraymotionP` buffers; displacement primvars
+(`.raw` files) and curves as buffers; the mesh is unwelded (280k vertices for 93k triangles,
+face-varying corners), which costs memory and copy time on both sides; the view rebind per
+edit (~8 ms).

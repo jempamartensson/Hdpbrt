@@ -26,8 +26,17 @@ void TimingNote(const std::string &what);
 
 // SCENEAPI step 13: one prim's part of the world (a light, a material's
 // textures, a geom), keyed by its path.
+// SCENEAPI step 14: a chunk's data that its text names ("buffer P" "name").
+struct SessionBuffer {
+    enum Type { Float, Int, Point2, Point3, Normal3 };
+    std::string name;
+    Type type = Float;
+    size_t count = 0;  // elements
+    std::shared_ptr<const void> data;
+};
 struct SessionChunk {
     std::string key, text;
+    std::vector<SessionBuffer> buffers;
 };
 
 class PbrtSession {

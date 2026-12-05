@@ -170,6 +170,22 @@ std::string HdPunkRayMesh::BakePly(bool *hasUV) const
     std::lock_guard<std::mutex> lock(_mutex);
     if (hasUV)
         *hasUV = _hasUV;
+    return _PlyFile();
+}
+
+std::string HdPunkRayMesh::_PlyFile() const
+{
+    if (!_plyPath.empty() || !_ply.P)
+        return _plyPath;
+    static const std::vector<GfVec3f> noN;
+    static const std::vector<GfVec2f> noUV;
+    std::string path = _delegate->NewTempPath("mesh", ".ply");
+    if (!HdPunkRay_WritePlyFile(path, GetId().GetString(), *_ply.P, _ply.N ? *_ply.N : noN,
+                                _ply.uv ? *_ply.uv : noUV, *_ply.indices)) {
+        PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
+        return "";
+    }
+    _plyPath = path;
     return _plyPath;
 }
 
@@ -394,17 +410,8 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
             plyUV[v] = uvFaceVarying ? uvs[corner[v]] : uvs[source[v]];
     }
 
-    std::string path;
-    size_t writtenTris = 0;
-    if (!tris.empty()) {
-        path = _delegate->NewTempPath("mesh", ".ply");
-        if (HdPunkRay_WritePlyFile(path, id.GetString(), plyP, plyN, plyUV, indices)) {
-            writtenTris = numTris;
-        } else {
-            PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
-            path.clear();
-        }
-    }
+    // The PLY file is written when a path is needed (_PlyFile).
+    const size_t writtenTris = tris.empty() ? 0 : numTris;
 
     // Deformation blur: keep the time-sampled points (when they really move
     // and keep their count) and what's needed to rebuild the PLY from them.
@@ -437,7 +444,7 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
             else if (hasN)
                 motion->normals.assign(plyN.begin(), plyN.end());
             motion->subdiv = subdiv;
-            motion->uvs = plyUV;
+            motion->uvs = plyUV;  // (copies: the buffers are moved below)
             if (debug)
                 fprintf(stderr, "hdPunkRay: %s deforms (%zu point samples, %g..%g)\n",
                         id.GetText(), sa.count, sa.times[0], sa.times[sa.count - 1]);
@@ -465,7 +472,16 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
         if (!f.second.empty())
             unlink(f.second.c_str());
     _pvFiles.clear();
-    _plyPath = path;
+    _plyPath.clear();
+    _ply = _PlyData();
+    if (writtenTris) {
+        _ply.P = std::make_shared<const std::vector<GfVec3f>>(std::move(plyP));
+        if (!plyN.empty())
+            _ply.N = std::make_shared<const std::vector<GfVec3f>>(std::move(plyN));
+        if (!plyUV.empty())
+            _ply.uv = std::make_shared<const std::vector<GfVec2f>>(std::move(plyUV));
+        _ply.indices = std::make_shared<const std::vector<int32_t>>(std::move(indices));
+    }
     _hasUV = hasUV;
     _numTriangles = writtenTris;
     _motion = std::move(motion);
@@ -664,7 +680,7 @@ std::string HdPunkRayMesh::_PrimvarFile(std::string const &name, int width) cons
 
 std::string HdPunkRayMesh::_Shapes(std::string const &extra) const
 {
-    if (_plyPath.empty())
+    if (!_ply.P)
         return "";
     // Deformation blur: the poses at the geo sample times (pbrt patches 5/6:
     // filename = first pose, motionfilenames = the rest).
@@ -676,8 +692,33 @@ std::string HdPunkRayMesh::_Shapes(std::string const &extra) const
             std::max(2, _delegate->GetSetting<int>(HdPunkRaySettingsTokens->geoSamples, 2))));
     const bool deforming = blur && _motion && _motionPlys.size() >= 2;
     std::ostringstream shape;
-    shape << "Shape \"plymesh\" \"string filename\" "
-          << HdPunkRay_Quote(deforming ? _motionPlys[0] : _plyPath);
+    // SCENEAPI step 14: the chunked API path sends the data as buffers.
+    static const bool buffersOn = HdPunkRay_Getenv("MESH_BUFFERS", "1") != "0";
+    if (!deforming && buffersOn && _writeCtx && _writeCtx->buffers) {
+        const std::string &pre = _writeCtx->namePrefix;
+        auto add = [&](const char *name, punkray::SessionBuffer::Type type, size_t count,
+                       std::shared_ptr<const void> data) {
+            _writeCtx->buffers->push_back({pre + name, type, count, std::move(data)});
+            shape << " \"buffer " << name << "\" " << HdPunkRay_Quote(pre + name);
+        };
+        using B = punkray::SessionBuffer;
+        shape << "Shape \"plymesh\"";
+        add("P", B::Point3, _ply.P->size(), std::shared_ptr<const void>(_ply.P, _ply.P->data()));
+        add("indices", B::Int, _ply.indices->size(),
+            std::shared_ptr<const void>(_ply.indices, _ply.indices->data()));
+        if (_ply.N)
+            add("N", B::Normal3, _ply.N->size(),
+                std::shared_ptr<const void>(_ply.N, _ply.N->data()));
+        if (_ply.uv)
+            add("uv", B::Point2, _ply.uv->size(),
+                std::shared_ptr<const void>(_ply.uv, _ply.uv->data()));
+        shape << extra << "\n";
+        return shape.str();
+    }
+    const std::string file = deforming ? _motionPlys[0] : _PlyFile();
+    if (file.empty())
+        return "";
+    shape << "Shape \"plymesh\" \"string filename\" " << HdPunkRay_Quote(file);
     if (deforming) {
         shape << " \"string motionfilenames\" [";
         for (size_t k = 1; k < _motionPlys.size(); ++k)

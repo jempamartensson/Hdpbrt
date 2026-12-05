@@ -1596,7 +1596,14 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             // geoms share). PUNKRAY_VERIFY_CHUNKS=1 writes every geom and
             // warns where the kept text differs (a dependency TextKey misses).
             const bool verify = HdPunkRay_Getenv("VERIFY_CHUNKS", "0") == "1";
-            std::string common = std::to_string(GetRenderSettingsVersion()) + "|" +
+            // Meshes' data goes as buffers (SCENEAPI step 14), except when the
+            // text must stand alone: an export, or a checkpoint (whose scene
+            // hash reads the files the text names).
+            const bool fileForm =
+                !checkpoint.empty() ||
+                !GetSetting<std::string>(HdPunkRaySettingsTokens->exportPath, "").empty();
+            std::string common = std::string(fileForm ? "f|" : "b|") +
+                                 std::to_string(GetRenderSettingsVersion()) + "|" +
                                  std::to_string(linkVersion.load()) + "|" +
                                  std::to_string(fieldVersion.load()) + "|";
             {
@@ -1619,26 +1626,41 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
                     std::ostringstream one;
                     one.imbue(std::locale::classic());
                     std::map<std::string, std::string> mine;
+                    std::vector<punkray::SessionBuffer> bufs;
                     ctx.sharedChunks = &mine;
+                    ctx.buffers = fileForm ? nullptr : &bufs;
                     ctx.objectCounter = ctx.volumeCounter = 0;
                     ctx.namePrefix = id.GetString() + ":";
                     geom->Write(one, *index, renderTags, ctx);
                     ++written;
-                    if (same && (one.str() != cached.text || mine != cached.shared)) {
+                    auto sameBufs = [&] {
+                        if (bufs.size() != cached.buffers.size())
+                            return false;
+                        for (size_t i = 0; i < bufs.size(); ++i)
+                            if (bufs[i].name != cached.buffers[i].name ||
+                                bufs[i].type != cached.buffers[i].type ||
+                                bufs[i].count != cached.buffers[i].count ||
+                                bufs[i].data != cached.buffers[i].data)
+                                return false;
+                        return true;
+                    };
+                    if (same && (one.str() != cached.text || mine != cached.shared || !sameBufs())) {
                         ++stale;
                         PUNKRAY_WARN("hdPunkRay: PUNKRAY_VERIFY_CHUNKS: %s's kept text is stale",
                                      id.GetText());
                     }
                     cached.text = one.str();
                     cached.shared = std::move(mine);
+                    cached.buffers = std::move(bufs);
                     cached.key = common + geom->TextKey(*index, ctx);
                 }
                 for (const auto &kv : cached.shared)
                     shared.emplace(kv);
                 if (!cached.text.empty())
-                    geomChunks.push_back({"geom:" + id.GetString(), cached.text});
+                    geomChunks.push_back({"geom:" + id.GetString(), cached.text, cached.buffers});
             }
             ctx.sharedChunks = nullptr;
+            ctx.buffers = nullptr;
             for (auto it = _geomText.begin(); it != _geomText.end();)
                 it = seen.count(it->first) ? std::next(it) : _geomText.erase(it);
             punkray::TimingNote("geoms written (" + std::to_string(written) + " of " +
@@ -1658,7 +1680,7 @@ bool HdPunkRayRenderDelegate::StartRender(HdRenderIndex *index, const GfMatrix4d
             }
             for (auto &c : geomChunks) {
                 os << c.text;
-                chunks.push_back({c.key, epoch + std::move(c.text)});
+                chunks.push_back({c.key, epoch + std::move(c.text), std::move(c.buffers)});
             }
         }
     }

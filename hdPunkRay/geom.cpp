@@ -724,7 +724,9 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
                   << HdPunkRay_Quote(e.second);
         extra << " ]";
     }
+    _writeCtx = &ctx;
     const std::string shapes = _Shapes(extra.str());
+    _writeCtx = nullptr;
     if (shapes.empty())
         return;
     // Inside ObjectBegin the shape's own transform is the identity: dice it

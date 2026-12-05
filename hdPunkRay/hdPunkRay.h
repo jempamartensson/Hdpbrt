@@ -211,6 +211,9 @@ struct HdPunkRayWriteContext {
     // the geom's prefix, so a geom's text doesn't depend on the others.
     std::map<std::string, std::string> *sharedChunks = nullptr;
     std::string namePrefix;
+    // SCENEAPI step 14: where geoms put the data their text names as
+    // buffers (null: they write files, as for the whole-text path).
+    std::vector<punkray::SessionBuffer> *buffers = nullptr;
 };
 
 class HdPunkRayRenderParam : public HdRenderParam {
@@ -464,6 +467,8 @@ protected:
     void _TextChanged() { ++_textVersion; }
     std::atomic<uint64_t> _textVersion{1};
     mutable bool _wroteDisplaced = false;
+    // The context of the Write in progress (for _Shapes; _mutex held).
+    mutable HdPunkRayWriteContext *_writeCtx = nullptr;
     virtual HdRprim const &_Prim() const = 0;
     // pbrt Shape lines in object space ("" for nothing); extra goes on every
     // Shape (prim id, alpha). Called with _mutex held.
@@ -555,7 +560,17 @@ private:
     // when they changed. Called with _mutex held.
     void _UpdateMotionPlys(std::vector<float> const &times) const;
 
-    std::string _plyPath;
+    // The mesh as pbrt's plymesh takes it (per PLY vertex; shared with the
+    // chunks sent, SCENEAPI step 14). The PLY file is written from it only
+    // when a path is needed (_PlyFile).
+    struct _PlyData {
+        std::shared_ptr<const std::vector<GfVec3f>> P, N;
+        std::shared_ptr<const std::vector<GfVec2f>> uv;
+        std::shared_ptr<const std::vector<int32_t>> indices;
+    };
+    _PlyData _ply;
+    std::string _PlyFile() const;  // _mutex held; empty: none
+    mutable std::string _plyPath;
     bool _hasUV = false;
     size_t _numTriangles = 0;
     int _plyVersion = 0;
@@ -1002,6 +1017,7 @@ private:
     struct _GeomText {
         std::string key, text;
         std::map<std::string, std::string> shared;  // its sharedChunks entries
+        std::vector<punkray::SessionBuffer> buffers;  // its data (SCENEAPI step 14)
     };
     std::map<SdfPath, _GeomText> _geomText;
     punkray::PbrtSession _session;
