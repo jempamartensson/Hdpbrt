@@ -17,6 +17,7 @@
 
 #include <cstdio>
 #include <map>
+#include <unordered_map>
 #include <cstdlib>
 #include <unistd.h>
 
@@ -374,12 +375,49 @@ void HdPunkRayMesh::_WritePly(HdSceneDelegate *sd, HdDirtyBits dirtyBits)
 
     _SyncDisplayColor(sd);
 
-    // PLY vertex arrays. Face-varying data unwelds the mesh into three
-    // vertices per triangle.
+    // PLY vertex arrays. Face-varying data splits the mesh's vertices: one
+    // PLY vertex per point and distinct (bitwise) face-varying normal and uv,
+    // so every corner keeps its values and corners that agree share a vertex
+    // (PUNKRAY_WELD=0: one vertex per corner, as before). A welded vertex
+    // takes its first corner's other face-varying primvars (_PrimvarFile).
     std::vector<int> source;  // PLY vertex -> point index
     std::vector<size_t> corner;
     std::vector<int32_t> indices(numTris * 3);
-    if (unweld) {
+    static const bool weld = HdPunkRay_Getenv("WELD", "1") != "0";
+    if (unweld && weld) {
+        struct Key {
+            uint32_t w[6];
+            bool operator==(const Key &o) const { return !memcmp(w, o.w, sizeof(w)); }
+        };
+        struct KeyHash {
+            size_t operator()(const Key &k) const {
+                uint64_t h = 1469598103934665603ull;
+                for (uint32_t x : k.w)
+                    h = (h ^ x) * 1099511628211ull;
+                return size_t(h);
+            }
+        };
+        std::unordered_map<Key, int32_t, KeyHash> seen;
+        seen.reserve(points.size() * 2);
+        source.reserve(points.size());
+        corner.reserve(points.size());
+        for (size_t t = 0; t < numTris; ++t)
+            for (int k = 0; k < 3; ++k) {
+                const size_t c = t * 3 + k;
+                Key key{};
+                key.w[0] = uint32_t(tris[t][k]);
+                if (nFaceVarying)
+                    memcpy(&key.w[1], normals[c].data(), 12);
+                if (uvFaceVarying)
+                    memcpy(&key.w[4], uvs[c].data(), 8);
+                auto [it, added] = seen.emplace(key, int32_t(source.size()));
+                if (added) {
+                    source.push_back(tris[t][k]);
+                    corner.push_back(c);
+                }
+                indices[c] = it->second;
+            }
+    } else if (unweld) {
         for (size_t t = 0; t < numTris; ++t)
             for (int k = 0; k < 3; ++k) {
                 source.push_back(tris[t][k]);

@@ -1359,3 +1359,22 @@ Describe of the deformed shape went 0.3 → 3 ms (it hashes the 10 MB of buffers
 (`.raw` files) and curves as buffers; the mesh is unwelded (280k vertices for 93k triangles,
 face-varying corners), which costs memory and copy time on both sides; the view rebind per
 edit (~8 ms).
+
+### Step 15 (2026-12-05): welded meshes (delegate only)
+
+`mesh.cpp`. A mesh with face-varying normals or uvs was written with one PLY vertex per
+triangle corner (the gold shader ball: 280k vertices for 93k triangles). Now corners share a
+vertex when their point, normal and uv are bitwise equal, so every corner keeps its values
+(47k vertices). Other face-varying primvars (displacement graphs, read at write time) take the
+welded vertex's first corner. `PUNKRAY_WELD=0`: one vertex per corner, as before.
+
+**Measured:** pbrt's memory on shaderballs 1055 → 728 MiB; temp files of a PLY-mode run
+306 → 85 MB; gold ball deform with PLY files: pbrt rebuild 62 → 43 ms. With buffers the
+rebuild stays ~35 ms (the BVH dominates).
+
+**Checked:** Typhoon at baseline; 41 of 42 materials renders and all 10 linking renders
+byte-identical to unwelded; husk stills of shaderballs and the displaced rock pixel-identical.
+Displaced meshes with face-varying data change slightly, because shared edges now refine
+together: Typhoon's `open_pbr--displacement` mean difference 0.0023, distance to the
+reference 0.02739 → 0.02738; the displacement test scene's cube shows no visible difference
+(unwelded is slightly grainier); the deforming primvar scene differs in 0.05% of pixels.
