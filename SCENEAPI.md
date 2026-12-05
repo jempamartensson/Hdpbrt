@@ -1378,3 +1378,25 @@ Displaced meshes with face-varying data change slightly, because shared edges no
 together: Typhoon's `open_pbr--displacement` mean difference 0.0023, distance to the
 reference 0.02739 → 0.02738; the displacement test scene's cube shows no visible difference
 (unwelded is slightly grainier); the deforming primvar scene differs in 0.05% of pixels.
+
+### Step 16 (2026-12-05): blur poses, primvars and curve tubes as buffers (delegate only)
+
+`geom.cpp`, `mesh.cpp`, `curves.cpp`, `hdPunkRay.h`. On the chunked API path the remaining
+per-geom temp files become buffers (pbrt already read these parameters as arrays):
+- **Deformation blur:** the poses are computed in memory (`_UpdateMotion`); the first pose is
+  the plymesh's P/N, the others go as `punkraymotionP` (and `punkraymotionN` when every pose
+  has normals). Files (`_MotionPlys`) only for the text form.
+- **Displacement primvars:** `_PrimvarValues` (mesh, tubes) keeps the per-vertex values in
+  memory; they go as `"buffer punkrayprimvar:<name>"`, with an empty file name in
+  `punkrayprimvars`. `HdPunkRayGeom::_PrimvarFile` writes the file for the text form.
+- **Curve tubes:** `_TubeMesh` builds the mesh in memory; `_TubePly` writes it for the text
+  form.
+- Shared helpers: `HdPunkRayPlyData`, `_Buffers`, `_Buffer`, `_PlyBufferShape`.
+  `PUNKRAY_MESH_BUFFERS=0` turns all of it off. Still files: splats (`.bin`, pbrt reads only
+  files), volumes, images.
+
+**Checked** (husk stills, CPU, buffers vs `PUNKRAY_MESH_BUFFERS=0`): the deforming displaced
+primvar scene (blur poses and primvars) and the displacement scene pixel-identical, with no
+PLY or `.raw` file written (before: 8 PLY + 4 raw, 4 PLY). The hair example with tubes writes
+no file either; its renders aren't deterministic (two file-mode runs differ in 40k values), so
+they can't be compared bit for bit (buffers vs files: 32k). Typhoon at baseline.

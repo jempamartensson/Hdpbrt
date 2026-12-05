@@ -438,6 +438,16 @@ private:
 // Shared by the geometry rprims (mesh, curves, points): transform samples,
 // visibility, display color and instancing, and writing the shapes with their
 // material, motion keys and instances. The rprim supplies its pbrt shapes.
+// A triangle mesh as pbrt's plymesh takes it (per vertex; shared with the
+// chunks sent, SCENEAPI step 14).
+struct HdPunkRayPlyData {
+    std::shared_ptr<const std::vector<GfVec3f>> P, N;
+    std::shared_ptr<const std::vector<GfVec2f>> uv;
+    std::shared_ptr<const std::vector<int32_t>> indices;
+};
+bool HdPunkRay_WritePlyData(const std::string &path, const std::string &comment,
+                            const HdPunkRayPlyData &d);
+
 class HdPunkRayGeom {
 public:
     explicit HdPunkRayGeom(HdPunkRayRenderDelegate *delegate);
@@ -469,6 +479,16 @@ protected:
     mutable bool _wroteDisplaced = false;
     // The context of the Write in progress (for _Shapes; _mutex held).
     mutable HdPunkRayWriteContext *_writeCtx = nullptr;
+    // SCENEAPI steps 14 and 16: this Write sends data as buffers (the
+    // chunked API path; PUNKRAY_MESH_BUFFERS=0: files).
+    bool _Buffers() const;
+    // Adds buffer <namePrefix><name> and returns its parameter text
+    // (` "buffer <param>" "<namePrefix><name>"`).
+    std::string _Buffer(const std::string &param, const std::string &name,
+                        punkray::SessionBuffer::Type type, size_t count,
+                        std::shared_ptr<const void> data) const;
+    // `Shape "plymesh"` with the data as buffers (names prefixed by `tag`).
+    std::string _PlyBufferShape(const HdPunkRayPlyData &d, const std::string &tag = "") const;
     virtual HdRprim const &_Prim() const = 0;
     // pbrt Shape lines in object space ("" for nothing); extra goes on every
     // Shape (prim id, alpha). Called with _mutex held.
@@ -480,9 +500,17 @@ protected:
     // Called first when the scene is written, with whether the material asks
     // for displacement (curves then become tube meshes). With _mutex held.
     virtual void _PrepareWrite(bool displaced) const {}
-    // A file of `width` floats per pbrt vertex of primvar `name` for
-    // displacement graphs ("" when the prim lacks it). Called with _mutex held.
-    virtual std::string _PrimvarFile(std::string const &name, int width) const { return {}; }
+    // `width` floats per pbrt vertex of primvar `name` for displacement
+    // graphs (null when the prim lacks it), kept until the geometry changes.
+    // Called with _mutex held.
+    using FloatsPtr = std::shared_ptr<const std::vector<float>>;
+    virtual FloatsPtr _PrimvarValues(std::string const &name, int width) const { return {}; }
+    // The same values in a file, for the text form ("" when none; written
+    // once per values). Called with _mutex held.
+    std::string _PrimvarFile(std::string const &name, int width) const;
+    // Forgets (and removes) the files _PrimvarFile wrote.
+    void _ForgetPrimvarFiles() const;
+    mutable std::map<std::string, std::string> _pvPaths;  // name#width -> file
     // Primvars for "punkrayprimvar" textures on shapes other than meshes
     // (pbrt "punkrayshapeprimvars"): one parameter string per pbrt Shape line
     // that _Shapes writes, or a single one for all; `found` gets the names
@@ -547,7 +575,7 @@ protected:
     std::string _Shapes(std::string const &extra) const override;
     bool _CanEmit() const override { return true; }
     bool _CanDisplace() const override { return _hasUV; }
-    std::string _PrimvarFile(std::string const &name, int width) const override;
+    FloatsPtr _PrimvarValues(std::string const &name, int width) const override;
     HdDirtyBits _PropagateDirtyBits(HdDirtyBits bits) const override { return bits; }
     void _InitRepr(TfToken const &reprToken, HdDirtyBits *dirtyBits) override {}
 
@@ -558,17 +586,11 @@ private:
     void _WritePly(HdSceneDelegate *sceneDelegate, HdDirtyBits dirtyBits);
     // Deformation blur: (re)write the PLYs of the poses at the given times
     // when they changed. Called with _mutex held.
-    void _UpdateMotionPlys(std::vector<float> const &times) const;
+    void _UpdateMotion(std::vector<float> const &times) const;
 
-    // The mesh as pbrt's plymesh takes it (per PLY vertex; shared with the
-    // chunks sent, SCENEAPI step 14). The PLY file is written from it only
-    // when a path is needed (_PlyFile).
-    struct _PlyData {
-        std::shared_ptr<const std::vector<GfVec3f>> P, N;
-        std::shared_ptr<const std::vector<GfVec2f>> uv;
-        std::shared_ptr<const std::vector<int32_t>> indices;
-    };
-    _PlyData _ply;
+    // The mesh as pbrt's plymesh takes it. The PLY file is written from it
+    // only when a path is needed (_PlyFile).
+    HdPunkRayPlyData _ply;
     std::string _PlyFile() const;  // _mutex held; empty: none
     mutable std::string _plyPath;
     bool _hasUV = false;
@@ -589,7 +611,11 @@ private:
     };
     std::unique_ptr<_Motion> _motion;
     mutable std::vector<float> _motionTimes;
+    // The poses at _motionTimes (P, N; uv and indices are _ply's), and their
+    // PLY files, written when the text form needs them (_MotionPlys).
+    mutable std::vector<HdPunkRayPlyData> _motionPoses;
     mutable std::vector<std::string> _motionPlys;
+    const std::vector<std::string> &_MotionPlys() const;
 
     // Primvars for displacement graphs, fetched when a material asks for
     // them (the scene delegate is used outside Sync, while the scene is
@@ -606,7 +632,7 @@ private:
         size_t numBasePoints = 0;
     };
     _PvSource _pv;
-    mutable std::map<std::string, std::string> _pvFiles;  // name#width -> file
+    mutable std::map<std::string, FloatsPtr> _pvValues;  // name#width -> values
     mutable std::set<std::string> _pvWarned;
 };
 
@@ -631,11 +657,12 @@ protected:
     // material) they displace like meshes and take per-vertex primvars.
     void _PrepareWrite(bool displaced) const override;
     bool _CanDisplace() const override { return _tubes; }
-    std::string _PrimvarFile(std::string const &name, int width) const override;
+    FloatsPtr _PrimvarValues(std::string const &name, int width) const override;
 
 private:
     void _BuildShapes(HdSceneDelegate *sceneDelegate);
-    std::string _TubePly() const;  // writes the tube mesh once; "" if empty
+    const HdPunkRayPlyData &_TubeMesh() const;  // builds the tube mesh once (P null: empty)
+    std::string _TubePly() const;  // writes it once; "" if empty
     std::vector<std::string> _shapes;  // one pbrt curve per USD curve, object space
     // Per pbrt curve, for shape primvars and tubes: its USD curve, the point
     // index of each of its vertices, its Bezier/B-spline segment count, its
@@ -653,10 +680,11 @@ private:
     bool _tessellate = false;  // primvar pbrt:curveTessellate
     int _tubeSides = 8, _tubeSteps = 8;  // pbrt:curveSides, pbrt:curveSteps
     mutable bool _tubes = false;  // this write uses tubes (_PrepareWrite)
+    mutable HdPunkRayPlyData _tubeData;
     mutable std::string _tubePlyPath;
     // Per tube vertex: its pbrt curve and parameter (segment + t), for primvars.
     mutable std::vector<std::pair<int, float>> _tubeVertex;
-    mutable std::map<std::string, std::string> _tubePvFiles;
+    mutable std::map<std::string, FloatsPtr> _tubePvValues;
     std::vector<_CurveShape> _curveShapes;
     size_t _numPoints = 0, _numCurves = 0;
     TfToken _curveType, _curveBasis, _curveWrap;

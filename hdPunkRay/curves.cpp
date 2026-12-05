@@ -337,8 +337,10 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
     _tubeSides = std::min(std::max(sides, 3), 64);
     _tubeSteps = std::min(std::max(steps, 1), 64);
     _tubePlyPath.clear();
+    _tubeData = HdPunkRayPlyData();
     _tubeVertex.clear();
-    _tubePvFiles.clear();
+    _tubePvValues.clear();
+    _ForgetPrimvarFiles();
     _shapes = std::move(shapes);
     _curveShapes = std::move(curveShapes);
     _numPoints = points.size();
@@ -350,6 +352,8 @@ void HdPunkRayCurves::_BuildShapes(HdSceneDelegate *sd)
 
 std::string HdPunkRayCurves::_Shapes(std::string const &extra) const
 {
+    if (_tubes && _Buffers())
+        return _TubeMesh().P ? _PlyBufferShape(_tubeData) + extra + "\n" : std::string();
     if (_tubes) {
         const std::string ply = _TubePly();
         return ply.empty() ? std::string()
@@ -370,8 +374,21 @@ void HdPunkRayCurves::_PrepareWrite(bool displaced) const
 // GPUPLAN L14 A: every curve swept into one mesh (see the top of the file).
 std::string HdPunkRayCurves::_TubePly() const
 {
-    if (!_tubePlyPath.empty() || _curveShapes.empty())
+    if (!_tubePlyPath.empty() || !_TubeMesh().P)
         return _tubePlyPath;
+    const std::string path = _delegate->NewTempPath("tubes", ".ply");
+    if (!HdPunkRay_WritePlyData(path, GetId().GetString(), _tubeData)) {
+        PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
+        return _tubePlyPath;
+    }
+    _tubePlyPath = path;
+    return _tubePlyPath;
+}
+
+const HdPunkRayPlyData &HdPunkRayCurves::_TubeMesh() const
+{
+    if (_tubeData.P || _curveShapes.empty())
+        return _tubeData;
     std::vector<GfVec3f> P, N;
     std::vector<GfVec2f> UV;
     std::vector<int32_t> idx;
@@ -484,28 +501,26 @@ std::string HdPunkRayCurves::_TubePly() const
             }
     }
     if (idx.empty())
-        return _tubePlyPath;
-    const std::string path = _delegate->NewTempPath("tubes", ".ply");
-    if (!HdPunkRay_WritePlyFile(path, GetId().GetString(), P, N, UV, idx)) {
-        PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
-        return _tubePlyPath;
-    }
+        return _tubeData;
     _tubeVertex = std::move(vtx);
-    _tubePlyPath = path;
-    return _tubePlyPath;
+    _tubeData.P = std::make_shared<const std::vector<GfVec3f>>(std::move(P));
+    _tubeData.N = std::make_shared<const std::vector<GfVec3f>>(std::move(N));
+    _tubeData.uv = std::make_shared<const std::vector<GfVec2f>>(std::move(UV));
+    _tubeData.indices = std::make_shared<const std::vector<int32_t>>(std::move(idx));
+    return _tubeData;
 }
 
 // Per tube vertex values of primvar `name`: vertex (and varying with one
 // value per point) through the curve basis at the vertex's parameter; varying
 // per segment boundary linearly; uniform per curve; constant.
-std::string HdPunkRayCurves::_PrimvarFile(std::string const &name, int width) const
+HdPunkRayGeom::FloatsPtr HdPunkRayCurves::_PrimvarValues(std::string const &name, int width) const
 {
-    if (!_tubes || _TubePly().empty())
+    if (!_tubes || !_TubeMesh().P)
         return {};
     const std::string key = name + "#" + std::to_string(width);
-    if (auto it = _tubePvFiles.find(key); it != _tubePvFiles.end())
+    if (auto it = _tubePvValues.find(key); it != _tubePvValues.end())
         return it->second;
-    std::string &file = _tubePvFiles[key];
+    FloatsPtr &file = _tubePvValues[key];
     HdInterpolation interp = HdInterpolationConstant;
     std::vector<float> vals;
     if (!_sd || !HdPunkRay_FetchPrimvar(_sd, GetId(), name, width, &interp, &vals) ||
@@ -591,15 +606,7 @@ std::string HdPunkRayCurves::_PrimvarFile(std::string const &name, int width) co
                 o[k] = vals[e * width + k];
         }
     }
-    const std::string path = _delegate->NewTempPath("primvar", ".raw");
-    FILE *f = fopen(path.c_str(), "wb");
-    if (!f || fwrite(out.data(), sizeof(float), out.size(), f) != out.size()) {
-        if (f)
-            fclose(f);
-        return file;
-    }
-    fclose(f);
-    file = path;
+    file = std::make_shared<const std::vector<float>>(std::move(out));
     return file;
 }
 

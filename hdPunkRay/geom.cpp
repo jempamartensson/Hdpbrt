@@ -252,7 +252,86 @@ HdPunkRayGeom::HdPunkRayGeom(HdPunkRayRenderDelegate *delegate) : _delegate(dele
     _delegate->Register(this);
 }
 
-HdPunkRayGeom::~HdPunkRayGeom() { _delegate->Unregister(this); }
+HdPunkRayGeom::~HdPunkRayGeom()
+{
+    _delegate->Unregister(this);
+    _ForgetPrimvarFiles();
+}
+
+bool HdPunkRay_WritePlyData(const std::string &path, const std::string &comment,
+                            const HdPunkRayPlyData &d)
+{
+    static const std::vector<GfVec3f> noN;
+    static const std::vector<GfVec2f> noUV;
+    return d.P && d.indices &&
+           HdPunkRay_WritePlyFile(path, comment, *d.P, d.N ? *d.N : noN, d.uv ? *d.uv : noUV,
+                                  *d.indices);
+}
+
+bool HdPunkRayGeom::_Buffers() const
+{
+    static const bool on = HdPunkRay_Getenv("MESH_BUFFERS", "1") != "0";
+    return on && _writeCtx && _writeCtx->buffers;
+}
+
+std::string HdPunkRayGeom::_Buffer(const std::string &param, const std::string &name,
+                                   punkray::SessionBuffer::Type type, size_t count,
+                                   std::shared_ptr<const void> data) const
+{
+    const std::string full = _writeCtx->namePrefix + name;
+    _writeCtx->buffers->push_back({full, type, count, std::move(data)});
+    return " \"buffer " + param + "\" " + HdPunkRay_Quote(full);
+}
+
+template <typename T>
+static std::shared_ptr<const void> HdPunkRay_Data(const std::shared_ptr<const std::vector<T>> &v)
+{
+    return std::shared_ptr<const void>(v, v->data());
+}
+
+std::string HdPunkRayGeom::_PlyBufferShape(const HdPunkRayPlyData &d, const std::string &tag) const
+{
+    using B = punkray::SessionBuffer;
+    std::string s = "Shape \"plymesh\"";
+    s += _Buffer("P", tag + "P", B::Point3, d.P->size(), HdPunkRay_Data(d.P));
+    s += _Buffer("indices", tag + "indices", B::Int, d.indices->size(), HdPunkRay_Data(d.indices));
+    if (d.N)
+        s += _Buffer("N", tag + "N", B::Normal3, d.N->size(), HdPunkRay_Data(d.N));
+    if (d.uv)
+        s += _Buffer("uv", tag + "uv", B::Point2, d.uv->size(), HdPunkRay_Data(d.uv));
+    return s;
+}
+
+std::string HdPunkRayGeom::_PrimvarFile(std::string const &name, int width) const
+{
+    const std::string key = name + "#" + std::to_string(width);
+    if (auto it = _pvPaths.find(key); it != _pvPaths.end())
+        return it->second;
+    std::string &file = _pvPaths[key];
+    FloatsPtr v = _PrimvarValues(name, width);
+    if (!v)
+        return file;
+    std::string path = _delegate->NewTempPath("primvar", ".raw");
+    FILE *f = fopen(path.c_str(), "wb");
+    if (!f || fwrite(v->data(), sizeof(float), v->size(), f) != v->size()) {
+        if (f)
+            fclose(f);
+        PUNKRAY_WARN("hdPunkRay: cannot write %s", path.c_str());
+        return file;
+    }
+    fclose(f);
+    file = path;
+    return file;
+}
+
+void HdPunkRayGeom::_ForgetPrimvarFiles() const
+{
+    if (!HdPunkRay_HasEnv("KEEP_TMP"))
+        for (const auto &f : _pvPaths)
+            if (!f.second.empty())
+                unlink(f.second.c_str());
+    _pvPaths.clear();
+}
 
 void HdPunkRayGeom::_SyncTransform(HdSceneDelegate *sd)
 {
@@ -556,12 +635,25 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
     _PrepareWrite(displaced);
     // Per-vertex primvars for "punkrayprimvar" textures (meshes and tubes;
     // other shapes give _PrimvarFile nothing and the textures their defaults).
-    // name, width -> file; the displacement graph's are added below.
+    // name, width -> file (with buffers: no file, the values go as buffer
+    // "punkrayprimvar:<name>", SCENEAPI step 16); the displacement graph's
+    // are added below.
+    _writeCtx = &ctx;
+    const bool buffers = _Buffers();
     std::vector<std::pair<std::pair<std::string, int>, std::string>> pvFiles;
+    std::vector<FloatsPtr> pvValues;
     auto addPrimvar = [&](const std::string &name, int width) -> bool {
         for (const auto &e : pvFiles)
             if (e.first.first == name && e.first.second == width)
                 return true;
+        if (buffers) {
+            FloatsPtr v = _PrimvarValues(name, width);
+            if (!v)
+                return false;
+            pvFiles.push_back({{name, width}, ""});
+            pvValues.push_back(v);
+            return true;
+        }
         const std::string f = _PrimvarFile(name, width);
         if (f.empty())
             return false;
@@ -723,6 +815,14 @@ void HdPunkRayGeom::Write(std::ostream &os, HdRenderIndex &index,
             extra << " " << HdPunkRay_Quote(e.first.first) << " \"" << e.first.second << "\" "
                   << HdPunkRay_Quote(e.second);
         extra << " ]";
+        for (size_t i = 0; i < pvValues.size(); ++i) {
+            const auto &e = pvFiles[i];
+            const FloatsPtr &v = pvValues[i];
+            extra << _Buffer("punkrayprimvar:" + e.first.first,
+                             "pv:" + e.first.first + "#" + std::to_string(e.first.second),
+                             punkray::SessionBuffer::Float, v->size(),
+                             std::shared_ptr<const void>(v, v->data()));
+        }
     }
     _writeCtx = &ctx;
     const std::string shapes = _Shapes(extra.str());
