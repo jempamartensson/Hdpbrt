@@ -1108,5 +1108,40 @@ changes only the transform. Per-prim Emit wouldn't have changed the 0.8 s.
   commit 0.07 s). pbrt's RSS flat over 100 moves (789 -> 791 MiB from move 20 to 100).
 
 **Next:** the same on wavefront and GPU worlds (a HIPRT geometry per shape); then deformation
-timings and emissive shapes' transforms.
+timings and emissive shapes' transforms. (Done: step 10.)
+
+### Step 10 (2026-12-05): shape edits keep wavefront and GPU worlds (PERFPLAN P1.5), pbrt patch 101
+
+pbrt: `wavefront/aggregate.*`, `wavefront/integrator.*`, `wavefront/wavefront.*`,
+`gpu/hiprt.*`, `cpu/render.*`, `punkrayapi.cpp`, tests in `punkrayapi_test.cpp`. Commits: pbrt
+fork `32d570c` (patch 101); Punk Ray: the commit with this entry.
+
+**Done:**
+- **Wavefront worlds** (CPU and GPU) keep step 9's per-shape roots. A shape edit makes the
+  changed shapes again, then the top level, then preprocesses the lights again for the new
+  bounds (in new sampler memory, as a lights-only commit). The key also keeps each in-place
+  shape's type and whether it has media, which change what a wavefront world sets up.
+- **HIPRT per shape.** On the GPU, a world starts with the flat HIPRT geometries as before, so
+  a world nobody edits renders at full speed. Its first shape edit switches to one HIPRT
+  triangle geometry and one custom geometry per shape (the others, animated shapes and
+  instances, as one more), under two HIPRT scenes with identity frames. The two traversals stay
+  as before: hardware triangles checked by pbrt, then custom leaves. A kind with one geometry
+  is traversed alone. Later edits build only the changed shapes' geometries and the scenes. Old
+  geometries are freed at once; everything is freed with the world.
+- **Cost of the scenes** (measured with scenes from the start, 74 GPU scenes, 64 spp): +4.5% in
+  all, up to +11% on small scenes, subsurface +6%; with one custom geometry traversed alone,
+  `gen_primvar_motion` went from +9% to -2%. Hence the flat start: only a session that moves
+  shapes pays it. Text vs API on the GPU: 74/74 bit-identical.
+- **Still rebuilds:** as step 9 (emissive shapes' transforms, animated or instanced shapes, a
+  shape more or fewer, a shape without a prim id), and the device-memory arena.
+
+**Tests:**
+- `LightsOnlyCommit` and `ShapeEdits` expect `shapes` on every world (CPU volpath, CPU
+  wavefront, GPU), images bit-identical to cold builds. Keeping a stale HIPRT shape on purpose
+  makes both fail on the GPU.
+- `pbrt_test` 465/465 CPU, 466/466 GPU; ASan `PunkRayAPI*` 19/19.
+- Delegate, shaderballs gold ball moved at 1 spp on the GPU: 1.64-3.0 s -> 0.44-0.6 s per
+  edit (the first edit, which switches to per-shape HIPRT, 0.62 s). CPU unchanged at 0.27 s.
+
+**Next:** emissive shapes' transforms and deformation timings.
 
