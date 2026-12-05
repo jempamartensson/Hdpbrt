@@ -1181,3 +1181,51 @@ mesh's PLY in place and the shape is made again alone. Shaderballs gold ball's
 GPU 0.37 s per edit; pbrt's RSS flat over 40 edits (CPU 755 MiB at edits 20 and 40, GPU
 294 MiB).
 
+
+### Step 12 (2026-12-05): moved shapes become instances (PERFPLAN P1.5b), pbrt patch 105
+
+pbrt: `scene.*`, `cpu/render.*`, `cpu/primitive.*`, `gpu/hiprt.*`, `punkrayapi.cpp`, tests in
+`punkrayapi_test.cpp`. Commits: pbrt fork `abaa664` (patch 105); Punk Ray: the commit with this
+entry.
+
+**Done:**
+- **A move is detected from the description.** `Describe` records where each in-place shape's
+  transform starts (`WorldDesc::shapeXformAt`); a changed shape whose bytes are equal up to that
+  point is a move, unless it is an area light, has displacement, dicing or graph parameters, or
+  `PUNKRAY_PROMOTE=0` (read on every commit).
+- **First move: promoted.** The shape is made once more, in its own space (an identity
+  transform), as a single-instance prototype (a BVH made as instance definitions make theirs) in
+  its own memory, and its root becomes a `TransformedPrimitive` over it, with the render-from-
+  object frame computed as `AddInstances` computes it. Later moves only make a new root (no
+  shape is made). A change that isn't a move makes the shape again in render space and drops the
+  prototype.
+- **GPU: hardware instances.** A promoted shape whose prototype is all triangles is a HIPRT
+  instance of the prototype's geometry under the frame from its transform (geometry kept while
+  the prototype is; a move rebuilds only the two scenes). The hit is confirmed through
+  `TransformedPrimitive`'s own transform-in/transform-out (`PunkRayToLeaf`/`PunkRayFromLeaf`,
+  the second half out of line: inlined, it cost every GPU render 4-13% in the trace kernels).
+  Other prototypes stay one custom leaf (`PUNKRAY_HIPRT_INSTANCES=0` forces that).
+- **Fix: the world's transform cache on GPU worlds** is tracked memory in no capture set. It
+  grew while an edit's own set was open, and the next edit freed that chunk: moving every shape
+  of shaderballs crashed the second edit (also before this step, with promotion off).
+
+**Tests:**
+- `PromotedMoves`: a wavy PLY grid and an analytic sphere moved with oblique rotations and
+  scales (4 poses; the last also changes the radius, so it is made again): bit-identical to a
+  cold build that authors the shape as an instance, within tolerance (means 1%, MAD/mean 5%) of
+  a plain cold build; CPU volpath, wavefront, GPU. Identity HIPRT frames (mutation) fail it.
+- `ManyShapeMoves`: 80 spheres and a light moved together over 6 edits, promotion off
+  (bit-identical to cold) and on (within tolerance). Fails (segfault) with the old allocator.
+- `LightsOnlyCommit` runs with `PUNKRAY_PROMOTE=0` (it checks bit-identity of remade shapes).
+- `pbrt_test` 467/467 CPU, 468/468 GPU; ASan `PunkRayAPI*` 21/21; 74 GPU scenes bit-identical
+  to before (73/74, the splat-only scene as before), 40.0 vs 39.8 s.
+
+**Measured** (shaderballs, gold ball moved, replayed capture):
+- Commit "shapes": CPU 0.065 -> 0.0001 s, GPU ~0.008 s; the first move costs one make (CPU
+  0.065 s, GPU 0.33 s).
+- Render at 64 spp, one shape promoted: CPU 1.92 -> 1.96 s (+2%), GPU 3.81 -> 3.91 s (+3%).
+- Whole world moved (54 shapes promoted): CPU +2%, GPU 3.81 -> 4.6 s (+21%; as custom leaves
+  6.1 s); commit shapes CPU 0.17 -> 0.0004 s, GPU 0.52-0.64 -> 0.009 s.
+
+**Still open:** emitters are not promoted (made again in place, step 11); animated and instanced
+shapes still rebuild.
