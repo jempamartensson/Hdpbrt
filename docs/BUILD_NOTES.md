@@ -57,9 +57,9 @@ on a camera move. `PUNKRAY_SCENE_API=0`, `PUNKRAY_PERSISTENT=0` or a build witho
 A changed world (anything beyond the view) goes to the running pbrt
 (`TextScene::Replace`; pbrt frees the old world, PERFPLAN P1.1), on the CPU and the GPU.
 `PUNKRAY_WORLD_IN_PLACE=0` takes a new process instead (on the GPU, the warm spare).
-When only lights or materials' parameters changed, pbrt keeps the world (shapes, BVH) and
-makes only the changed lights and materials again, on the CPU and on the GPU (SCENEAPI.md
-steps 6a, 6b and 7; not with `--gpu-memory device`).
+When only lights, materials' parameters or textures changed, pbrt keeps the world (shapes,
+BVH) and makes only the changed ones again, on the CPU and on the GPU (SCENEAPI.md steps 6a
+to 8; not with `--gpu-memory device`). Textures used for displacement still rebuild.
 pbrt keeps image textures (their MIP maps) from one world to the next while the file's
 modification time and size are unchanged; textures the last world didn't use are dropped,
 oldest first, while the cache is over `PUNKRAY_TEXTURE_CACHE_MB` (default a quarter of the

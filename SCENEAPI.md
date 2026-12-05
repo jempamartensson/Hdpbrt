@@ -1027,6 +1027,34 @@ Commits: pbrt fork `681beac` (patch 98); Punk Ray: the commit with this entry.
 - Delegate, shaderballs gold `base_color` at 1 spp: 0.18 s on the CPU, 0.27 s on the GPU (pbrt
   commit under 0.01 s). These were full rebuilds (0.92 s and 1.65 s).
 
-**Next:** texture edits (P1.4's other half: remake the texture and the materials using it),
-then per-prim Emit and PLYs as buffers.
+**Next:** texture edits (step 8), then per-prim Emit and PLYs as buffers.
+
+### Step 8 (2026-12-05): texture edits keep the world (PERFPLAN P1.4), pbrt patch 99
+
+pbrt: `punkrayapi.cpp`, `cpu/render.*`. Commits: pbrt fork `d498032` (patch 99); Punk Ray: the
+commit with this entry.
+
+**Done:**
+- A texture's parameters and transform leave the world description. Its kind (float or
+  spectrum) and type stay in it.
+- Textures that displacement reaches stay whole in the description: they're evaluated into the
+  shapes when the shapes are made, so editing them rebuilds.
+- Each changed texture is made again the way `BasicScene::CreateTextures` makes it: a float
+  texture, or a spectrum texture's albedo, unbounded and illuminant versions, with the world's
+  textures. It's moved over the old objects, which materials, lights and shapes point to.
+  Materials using it need no remake.
+- A texture of another class rebuilds. Same-class textures keep the wavefront evaluator's
+  needs.
+- The CommitReport says `textures`.
+
+**Tests:**
+- `LightsOnlyCommit` gains texture edits: a checkerboard's scale and color, an image texture's
+  scale, a texture with a material. A displacement texture rebuilds. All bit-identical to cold
+  builds on CPU volpath, wavefront and the GPU.
+- `TextScene`'s Replace edit is now a shape's, since a texture edit keeps the world.
+  `TextureCache` makes each render a new world.
+- Delegate, `textured.usda` uv tiling at 1 spp: 0.18 s on the CPU and the GPU (pbrt commit
+  about 0.01 s).
+
+**Next:** per-prim Emit and PLYs as buffers (geometry edits).
 
