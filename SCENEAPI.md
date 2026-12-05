@@ -1400,3 +1400,23 @@ primvar scene (blur poses and primvars) and the displacement scene pixel-identic
 PLY or `.raw` file written (before: 8 PLY + 4 raw, 4 PLY). The hair example with tubes writes
 no file either; its renders aren't deterministic (two file-mode runs differ in 40k values), so
 they can't be compared bit for bit (buffers vs files: 32k). Typhoon at baseline.
+
+### Step 17 (2026-12-05): a cheaper view rebind, pbrt patch 109
+
+pbrt: `film.cpp`, `util/containers.h`. Commit: pbrt fork `2ab36e8` (patch 109).
+
+**Measured first** (temporary timers, 5000 cubes moved, CPU, 640x400): the view rebind took
+9.3 ms on every edit (the film's file name changes per render, and an in-place world commit
+restarts the film anyway). Filter and sensor: under 0.1 ms; the RGBFilm constructor: 6.3 ms,
+constructing its ~20 MB pixel array (about 80 bytes per pixel) on one thread.
+
+**Done:** `Array2D` gets an allocate-only constructor (`Unconstructed`); RGBFilm constructs
+its pixels with `ParallelFor`. Keeping the film and clearing it would save little more: the
+pixels must be reset either way.
+
+**Measured:** film constructor 6.3 → 1.4 ms; view rebind 9.3 → 3.1 ms; a camera orbit's commit
+~11 → 5-6 ms; 5000 cubes, one moved: committed 26 → 21 ms, render done 65 → 63 ms. GPU moves
+unchanged (the film is in managed memory).
+
+**Tests:** `pbrt_test` 470/470 CPU, 471/471 GPU; ASan `PunkRayAPI*` and film tests 26/26;
+Typhoon at baseline.
